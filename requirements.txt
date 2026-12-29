@@ -1,0 +1,11 @@
+requests==2.32.3
+gradio_client>=1.4.0
+google-genai>=1.14.0
+Pillow==11.1.0
+numpy==1.26.4
+edge-tts>=7.0.0
+gTTS>=2.5.3
+moviepy==1.0.3
+decorator==4.4.2
+imageio==2.36.1
+imageio-ffmpeg==0.5.1
