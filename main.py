@@ -27,6 +27,12 @@ from image_pipeline import (
     generate_image as run_redundant_img2img,
     generate_text_to_image as run_redundant_txt2img,
 )
+from makeover_director import (
+    ROOM_TYPES,
+    build_director_prompt,
+    get_fallback_makeover_plan,
+    normalize_makeover_plan,
+)
 from quality_rules import (
     SAFE_X_MAX,
     SAFE_X_MIN,
@@ -409,13 +415,13 @@ def _clean_crop_square_preview(img: Image.Image, size: int = 512) -> Image.Image
     return resized.crop((margin, margin, margin + size, margin + size))
 
 
-def generate_base_room(seed: int) -> Image.Image:
-    prompt = random.choice(BASE_ENVIRONMENT_PROMPTS)
+def generate_base_room(seed: int, prompt: str | None = None) -> Image.Image:
+    chosen_prompt = prompt.strip() if prompt and prompt.strip() else random.choice(BASE_ENVIRONMENT_PROMPTS)
     print(f"    Base environment prompt seed={seed}")
     with tempfile.TemporaryDirectory() as tmp_dir:
         out_path = str(Path(tmp_dir) / "base_room.png")
         report = run_redundant_txt2img(
-            prompt=prompt,
+            prompt=chosen_prompt,
             output_path=out_path,
             width=GEN_WIDTH,
             height=GEN_HEIGHT,
@@ -1184,6 +1190,145 @@ def _build_animated_clip(
     return _ken_burns_clip(img, duration)
 
 
+def plan_home_makeover_with_gemini(
+    gemini_api_key: str,
+    chosen_room_type: str | None = None,
+) -> dict[str, Any]:
+    """Generate the strict 3-step home makeover JSON plan (Base + 3 sequential steps)."""
+    room_type = chosen_room_type if chosen_room_type in ROOM_TYPES else random.choice(ROOM_TYPES)
+    prompt = build_director_prompt(room_type)
+
+    if not gemini_api_key:
+        return get_fallback_makeover_plan(room_type)
+
+    client = genai.Client(api_key=gemini_api_key)
+    last_err: Exception | None = None
+    for model_name in GEMINI_MODELS:
+        for attempt in range(1, 4):
+            try:
+                response = client.models.generate_content(
+                    model=model_name,
+                    contents=[prompt],
+                    config=types.GenerateContentConfig(
+                        response_mime_type="application/json",
+                        temperature=0.85,
+                    ),
+                )
+                raw_text = (response.text or "").strip()
+                if not raw_text:
+                    raise RuntimeError("Gemini returned empty makeover JSON.")
+                parsed = json.loads(strip_json_fences(raw_text))
+                plan = normalize_makeover_plan(parsed, fallback_room_type=room_type)
+                print(f"    3-step makeover plan created via {model_name} for '{plan['room_type']}'.")
+                return plan
+            except Exception as exc:
+                last_err = exc
+                msg = str(exc).lower()
+                if "404" in msg or "not_found" in msg or "no longer available" in msg:
+                    break
+                if attempt < 3 and any(k in msg for k in ("503", "429", "timeout", "unavailable", "500", "502", "504")):
+                    time.sleep(2.5 * (2 ** (attempt - 1)))
+                    continue
+                break
+
+    print(f"    All Gemini models hit errors ({last_err}); using structured fallback plan for '{room_type}'.")
+    return get_fallback_makeover_plan(room_type)
+
+
+def _draw_step_card_overlay(
+    base_room: Image.Image,
+    card_title: str,
+    action_type: str,
+    center_x_pct: float,
+    center_y_pct: float,
+    step_number: int,
+) -> Image.Image:
+    """Draw a clean safe-zone pop-up badge card for each sequential makeover step."""
+    canvas = base_room.convert("RGBA").copy()
+    draw = ImageDraw.Draw(canvas, "RGBA")
+
+    outer_r = 46
+    inner_r = 11
+    cx, cy = clamp_to_safe_zone(
+        FRAME_WIDTH * (center_x_pct / 100.0),
+        FRAME_HEIGHT * (center_y_pct / 100.0),
+        pad_x=outer_r + 12,
+        pad_y=outer_r + 12,
+    )
+    gold = (224, 174, 62, 255)
+    gold_soft = (224, 174, 62, 85)
+    dark_outline = (16, 16, 20, 225)
+
+    card_x, card_y, card_w, card_h = compute_safe_card_placement(
+        target_x=cx,
+        target_y=cy,
+        card_w=420,
+        card_h=176,
+        gap=36,
+    )
+    draw.rounded_rectangle(
+        [card_x, card_y, card_x + card_w, card_y + card_h],
+        radius=22,
+        fill=(14, 14, 18, 236),
+        outline=gold,
+        width=4,
+    )
+
+    k_font, k_lines, _kh, k_step = fit_wrapped_text(
+        draw,
+        f"STEP {step_number}  ·  {action_type.upper()}",
+        max_width=card_w - 44,
+        max_height=34,
+        load_font_fn=load_font,
+        max_font_size=19,
+        min_font_size=12,
+    )
+    ky = card_y + 22
+    for line in k_lines:
+        draw.text((card_x + 22, ky), line, fill=gold, font=k_font)
+        ky += k_step
+
+    t_font, t_lines, t_total_h, t_step = fit_wrapped_text(
+        draw,
+        card_title,
+        max_width=card_w - 44,
+        max_height=max(44, (card_y + card_h - 22) - ky - 6),
+        load_font_fn=load_font,
+        max_font_size=38,
+        min_font_size=18,
+        line_spacing=6,
+    )
+    ty = ky + max(6, ((card_y + card_h - 20) - ky - t_total_h) // 2)
+    for line in t_lines:
+        draw.text((card_x + 22, ty), line, fill=(248, 248, 245, 255), font=t_font)
+        ty += t_step
+
+    draw.ellipse([cx - outer_r - 12, cy - outer_r - 12, cx + outer_r + 12, cy + outer_r + 12], fill=gold_soft)
+    draw.ellipse([cx - outer_r - 3, cy - outer_r - 3, cx + outer_r + 3, cy + outer_r + 3], outline=dark_outline, width=10)
+    draw.ellipse([cx - outer_r, cy - outer_r, cx + outer_r, cy + outer_r], outline=gold, width=6)
+    draw.ellipse([cx - inner_r, cy - inner_r, cx + inner_r, cy + inner_r], fill=gold, outline=dark_outline, width=3)
+
+    start_x = card_x + card_w if cx > card_x + card_w else (card_x if cx < card_x else card_x + card_w // 2)
+    start_y = card_y + card_h if cy > card_y + card_h else (card_y if cy < card_y else card_y + card_h // 2)
+    dx, dy = cx - start_x, cy - start_y
+    dist = max(1.0, math.hypot(dx, dy))
+    ux, uy = dx / dist, dy / dist
+    if dist > outer_r + 48:
+        lsx, lsy = int(start_x + ux * 12), int(start_y + uy * 12)
+        tx, ty_tip = int(cx - ux * (outer_r + 12)), int(cy - uy * (outer_r + 12))
+        sx, sy = int(tx - ux * 22), int(ty_tip - uy * 22)
+        draw.line([(lsx, lsy), (sx, sy)], fill=dark_outline, width=13)
+        draw.line([(lsx, lsy), (sx, sy)], fill=gold, width=6)
+        px, py = -uy, ux
+        draw.polygon(
+            [(tx, ty_tip), (int(sx + px * 17), int(sy + py * 17)), (int(sx - px * 17), int(sy - py * 17))],
+            fill=gold,
+            outline=dark_outline,
+        )
+
+    return canvas.convert("RGB")
+
+
 def build_video(
     cloudflare_account_id: str,
     cloudflare_api_token: str,
@@ -1192,13 +1337,12 @@ def build_video(
 ) -> None:
     base_seed = DEFAULT_SEED + random.randint(0, 500)
 
-    print("1/6 Generating vertical 1080x1920 base environment (clean watermark crop)...")
-    base_room = generate_base_room(seed=base_seed)
+    print(f"1/6 Planning 3-step home makeover JSON with {GEMINI_MODEL}...")
+    plan = plan_home_makeover_with_gemini(gemini_api_key)
+    print(json.dumps(plan, indent=2))
 
-    print(f"2/6 Analyzing frame and planning 3 diverse transformations with {GEMINI_MODEL}...")
-    plan = analyze_room_with_gemini(base_room, gemini_api_key)
-    print(f"    Hook Title (0:00): {plan['hook_title']}")
-    print(f"    Planned transformations: {[s['item_name'] for s in plan['steps']]}")
+    print(f"2/6 Generating fully furnished cluttered base room for '{plan['room_type']}' (1080x1920 clean crop)...")
+    base_room = generate_base_room(seed=base_seed, prompt=plan["base_image_prompt"])
 
     opened_audio: list[AudioFileClip] = []
     opened_videos: list[Any] = []
@@ -1209,36 +1353,23 @@ def build_video(
     with tempfile.TemporaryDirectory() as tmp_dir:
         tmp = Path(tmp_dir)
         try:
-            # Rule 5: Synthesize ALL narration upfront with ONE locked voice ID (zero mid-script switch)
+            # Synthesize ALL narration upfront with ONE locked voice ID (AndrewMultilingual -> Andrew -> Brian)
             print("3/6 Synthesizing all voiceover segments with a single locked voice ID...")
-            script_segments = [("intro", plan["intro"])]
+            script_segments = [("intro", plan["hook_voiceover"])]
             for idx, step in enumerate(plan["steps"], start=1):
-                script_segments.append((f"step_{idx}", step["voiceover"]))
-            script_segments.append(("outro", plan["outro"]))
+                script_segments.append((f"step_{idx}", step["voiceover_script"]))
+            script_segments.append(("outro", plan["outro_voiceover"]))
             audio_paths, active_voice_lock = synthesize_all_voiceovers_locked(script_segments, tmp)
             print(f"    Voice Lock Active: {active_voice_lock.engine}:{active_voice_lock.voice_id}")
 
-            # Generate all 3 preview swatches concurrently (cropped clean of corner watermarks)
-            print("4/6 Generating transformation previews in parallel...")
-            with ThreadPoolExecutor(max_workers=3) as pool:
-                preview_futures = [
-                    pool.submit(
-                        generate_item_preview,
-                        preview_prompt=step["item_preview_prompt"],
-                        seed=base_seed + idx * 17,
-                    )
-                    for idx, step in enumerate(plan["steps"], start=1)
-                ]
-                item_previews = [fut.result() for fut in preview_futures]
-
-            # Rule 5: Hook title card strictly at 0:00, clip duration synced to audio + tail padding
+            # Hook badge strictly at 0:00 synced to hook_voiceover duration
             intro_audio = AudioFileClip(audio_paths["intro"])
             opened_audio.append(intro_audio)
             intro_dur = max(2.4, intro_audio.duration + 0.35)
             hook_frame = _draw_safe_zone_banner(
                 base_room,
-                kicker="Transformation Preview",
-                headline=plan["hook_title"],
+                kicker=plan["room_type"],
+                headline=plan["video_hook_badge"],
                 position="center",
             )
             intro_clip = (
@@ -1247,7 +1378,7 @@ def build_video(
                     intro_dur,
                     tmp,
                     tag="intro_hook",
-                    prompt="Gentle slow zoom-in on the scene",
+                    prompt="Gentle slow zoom-in on the room",
                     opened_videos=opened_videos,
                 )
                 .set_audio(intro_audio)
@@ -1256,7 +1387,7 @@ def build_video(
             timeline_specs.append(
                 TimelineSegmentSpec(
                     role="hook",
-                    label=plan["hook_title"],
+                    label=plan["video_hook_badge"],
                     audio_duration=intro_audio.duration,
                     clip_duration=intro_dur,
                 )
@@ -1264,30 +1395,29 @@ def build_video(
 
             current_room = base_room.copy()
 
-            # Rule 2 & 3: Sequential state continuity with before/after verification & dynamic safe-zone pointers
-            for idx, (step, item_preview) in enumerate(zip(plan["steps"], item_previews), start=1):
+            # Sequential editing: Step 1 -> Step 2 -> Step 3, each starting strictly from the previous image
+            for idx, step in enumerate(plan["steps"], start=1):
                 print(
-                    f"5/6 Step {idx}/3 — executing '{step['item_name']}' from previous output "
-                    f"& verifying rendered change..."
+                    f"4/6 Step {idx}/3 [{step['action_type']}] — '{step['card_title']}' "
+                    f"editing directly from previous frame..."
                 )
                 updated_room, aligned_x_pct, aligned_y_pct = regenerate_room_with_item(
                     current_room=current_room,
-                    regenerate_prompt=step["regenerate_prompt"],
+                    regenerate_prompt=step["image_edit_prompt"],
                     account_id=cloudflare_account_id,
                     api_token=cloudflare_api_token,
                     seed=base_seed + idx,
-                    item_name=step["item_name"],
+                    item_name=f"{step['card_title']} ({step['action_type']})",
                     gemini_api_key=gemini_api_key,
-                    target_x_pct=step["center_x_percent"],
-                    target_y_pct=step["center_y_percent"],
+                    target_x_pct=50.0,
+                    target_y_pct=44.0,
                     max_attempts=2,
                 )
 
-                # Align pointer to the actual verified pixel zone where the change rendered
-                pointer_frame = draw_pointer_and_preview(
+                step_card_frame = _draw_step_card_overlay(
                     base_room=current_room,
-                    item_preview=item_preview,
-                    item_name=step["item_name"],
+                    card_title=step["card_title"],
+                    action_type=step["action_type"],
                     center_x_pct=aligned_x_pct,
                     center_y_pct=aligned_y_pct,
                     step_number=idx,
@@ -1297,11 +1427,11 @@ def build_video(
                 opened_audio.append(step_audio)
 
                 step_total_dur = max(3.0, step_audio.duration + 0.4)
-                part1_dur = step_total_dur * 0.62
+                part1_dur = step_total_dur * 0.56
                 part2_dur = step_total_dur - part1_dur
                 fade_dur = min(0.5, part2_dur * 0.5)
 
-                part1_clip = pil_to_clip(pointer_frame, step_total_dur)
+                part1_clip = pil_to_clip(step_card_frame, step_total_dur)
                 part2_clip = (
                     pil_to_clip(updated_room, part2_dur)
                     .set_start(part1_dur)
@@ -1317,24 +1447,24 @@ def build_video(
                 timeline_specs.append(
                     TimelineSegmentSpec(
                         role="step",
-                        label=step["item_name"],
+                        label=step["card_title"],
                         audio_duration=step_audio.duration,
                         clip_duration=step_total_dur,
                     )
                 )
 
-                # Pass exact output image forward as base reference for the next step
+                # Pass exact verified output forward to the next step
                 current_room = updated_room
 
             # Final reveal + clean CTA card (audio completes cleanly before fadeout)
-            print("6/6 Animating final reveal, validating timeline rules, and exporting MP4...")
+            print("5/6 Animating final reveal, validating timeline rules, and exporting MP4...")
             outro_audio = AudioFileClip(audio_paths["outro"])
             opened_audio.append(outro_audio)
             outro_dur = max(3.0, outro_audio.duration + 0.85)
             cta_frame = _draw_safe_zone_banner(
                 current_room,
                 kicker="Final Reveal",
-                headline=plan["cta_text"],
+                headline=plan["outro_voiceover"],
                 position="bottom",
             )
             outro_clip = (
@@ -1343,7 +1473,7 @@ def build_video(
                     outro_dur,
                     tmp,
                     tag="outro",
-                    prompt="Cinematic shot, slow motion reveal of the finished transformation",
+                    prompt="Cinematic shot, slow motion reveal of the finished room",
                     opened_videos=opened_videos,
                 )
                 .set_audio(outro_audio)
@@ -1353,12 +1483,13 @@ def build_video(
             timeline_specs.append(
                 TimelineSegmentSpec(
                     role="cta",
-                    label=plan["cta_text"],
+                    label=plan["outro_voiceover"],
                     audio_duration=outro_audio.duration,
                     clip_duration=outro_dur,
                 )
             )
 
+            print("6/6 Exporting validated 1080x1920 final_video.mp4...")
             validated_timeline = build_and_validate_timeline(timeline_specs)
             for seg in validated_timeline:
                 print(

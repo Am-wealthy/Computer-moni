@@ -170,6 +170,151 @@ async function startServer() {
     }
   });
 
+  // Generate a strict 3-step home makeover JSON plan (Base + 3 sequential steps)
+  const MAKEOVER_ROOM_TYPES = [
+    "Teenage Boy's Bedroom",
+    "Teenage Girl's Bedroom",
+    'Cluttered Living Room',
+    'Messy Home Office',
+    'Cramped Kitchen',
+    'Master Suite',
+  ] as const;
+
+  const BASE_PROMPT_SUFFIX =
+    'wide-angle interior photography, natural daylight, locked tripod camera, realistic textures.';
+
+  app.post('/api/ai/makeover-plan', async (req, res) => {
+    if (!process.env.GEMINI_API_KEY) {
+      res.status(400).json({
+        error: 'No Gemini API key is configured. Set it in Settings > Secrets to generate 3-step makeover plans.',
+      });
+      return;
+    }
+
+    const requestedRoom =
+      typeof req.body?.roomType === 'string' ? req.body.roomType.trim().slice(0, 80) : '';
+    const chosenRoom =
+      requestedRoom && requestedRoom.toLowerCase() !== 'random'
+        ? requestedRoom
+        : MAKEOVER_ROOM_TYPES[Math.floor(Math.random() * MAKEOVER_ROOM_TYPES.length)];
+
+    const directorPrompt = [
+      'You are an expert interior design director and AI image-prompt engineer creating a 3-step home makeover video.',
+      `Room type for this run: ${chosenRoom}.`,
+      'Start with the room fully furnished with beds, chairs, tables, and everyday items, but poorly arranged, mismatched, and cluttered. Transform it step-by-step into a cohesive, professionally designed space by removing clutter, swapping/rearranging furniture, and adding decor and lighting.',
+      'Strict Rules for Visual Consistency:\n1. Lock the Architecture: The camera angle, window placement, doors, flooring, and ceiling must remain 100% identical across all 4 images (Base + 3 Steps).\n2. Sequential Editing: Each step must build directly on the previous image. Explicitly state what stays the same in every prompt.\n3. Exact Audio-Visual Match: The voiceover script for each step must describe only the exact visual change happening in that step (e.g., do not say "evening glow" if daylight is still coming through the window, and do not say "main wall" if the ceiling is also painted).',
+      `Return strictly valid JSON with room_type, video_hook_badge (2-3 words ALL CAPS), base_image_prompt (ending with "${BASE_PROMPT_SUFFIX}"), hook_voiceover (max 15 words), steps (exactly 3 objects with card_title 2-3 words, action_type strictly one of "Remove & Refresh Walls" | "Swap & Rearrange Furniture" | "Add Decor & Lighting", image_edit_prompt starting with "Based on the previous image...", voiceover_script max 25 words), and outro_voiceover (max 10 words).`,
+    ].join('\n\n');
+
+    try {
+      const interaction = await ai.interactions.create({
+        model: 'gemini-helium',
+        input: directorPrompt,
+        system_instruction:
+          'Return only strict JSON matching the requested 3-step home makeover schema. Keep architecture locked across all 4 images and ensure every voiceover line matches the exact visible change.',
+        generation_config: { thinking_level: 'low' },
+        store: false,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              room_type: { type: 'string' },
+              video_hook_badge: { type: 'string' },
+              base_image_prompt: { type: 'string' },
+              hook_voiceover: { type: 'string' },
+              steps: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    card_title: { type: 'string' },
+                    action_type: {
+                      type: 'string',
+                      enum: [
+                        'Remove & Refresh Walls',
+                        'Swap & Rearrange Furniture',
+                        'Add Decor & Lighting',
+                      ],
+                    },
+                    image_edit_prompt: { type: 'string' },
+                    voiceover_script: { type: 'string' },
+                  },
+                  required: ['card_title', 'action_type', 'image_edit_prompt', 'voiceover_script'],
+                },
+              },
+              outro_voiceover: { type: 'string' },
+            },
+            required: [
+              'room_type',
+              'video_hook_badge',
+              'base_image_prompt',
+              'hook_voiceover',
+              'steps',
+              'outro_voiceover',
+            ],
+          },
+        },
+      });
+
+      const rawText = interaction.output_text?.trim();
+      if (!rawText) {
+        res.status(502).json({ error: 'The model returned an empty makeover plan. Please try again.' });
+        return;
+      }
+
+      const parsed = JSON.parse(rawText) as Record<string, unknown>;
+      const allowedActions = [
+        'Remove & Refresh Walls',
+        'Swap & Rearrange Furniture',
+        'Add Decor & Lighting',
+      ] as const;
+      const trimWords = (value: unknown, maxWords: number, fallback: string) => {
+        const words = (typeof value === 'string' && value.trim() ? value.trim() : fallback).split(/\s+/);
+        return words.slice(0, maxWords).join(' ');
+      };
+      const basePromptRaw =
+        typeof parsed.base_image_prompt === 'string' && parsed.base_image_prompt.trim()
+          ? parsed.base_image_prompt.trim()
+          : `Fully furnished ${chosenRoom.toLowerCase()} with mismatched, cluttered furniture and harsh overhead lighting.`;
+      const baseImagePrompt = basePromptRaw.toLowerCase().endsWith(BASE_PROMPT_SUFFIX.toLowerCase())
+        ? basePromptRaw
+        : `${basePromptRaw.replace(/[.\s]+$/, '')}, ${BASE_PROMPT_SUFFIX}`;
+      const rawSteps = Array.isArray(parsed.steps) ? parsed.steps : [];
+      const steps = allowedActions.map((defaultAction, i) => {
+        const entry = (rawSteps[i] && typeof rawSteps[i] === 'object' ? rawSteps[i] : {}) as Record<string, unknown>;
+        const rawAction = typeof entry.action_type === 'string' ? entry.action_type.trim() : '';
+        const actionType = (allowedActions as readonly string[]).includes(rawAction)
+          ? rawAction
+          : defaultAction;
+        const editRaw =
+          typeof entry.image_edit_prompt === 'string' ? entry.image_edit_prompt.trim() : '';
+        const imageEditPrompt = editRaw.toLowerCase().startsWith('based on the previous image')
+          ? editRaw
+          : `Based on the previous image, keeping the camera angle, window placement, doors, flooring, and ceiling 100% identical, ${editRaw}`;
+        return {
+          card_title: trimWords(entry.card_title, 3, `Step ${i + 1}`),
+          action_type: actionType,
+          image_edit_prompt: imageEditPrompt,
+          voiceover_script: trimWords(entry.voiceover_script, 25, `Applying ${defaultAction.toLowerCase()}.`),
+        };
+      });
+      res.json({
+        room_type: typeof parsed.room_type === 'string' && parsed.room_type.trim() ? parsed.room_type.trim() : chosenRoom,
+        video_hook_badge: trimWords(parsed.video_hook_badge, 3, `${chosenRoom.split(' ')[0]} MAKEOVER`).toUpperCase(),
+        base_image_prompt: baseImagePrompt,
+        hook_voiceover: trimWords(parsed.hook_voiceover, 15, `Watch this ${chosenRoom.toLowerCase()} transform in three simple steps.`),
+        steps,
+        outro_voiceover: trimWords(parsed.outro_voiceover, 10, 'Subscribe for the next room makeover.'),
+      });
+    } catch (err) {
+      console.error('[/api/ai/makeover-plan] error:', err);
+      const formatted = formatApiError(err);
+      res.status(formatted.status).json({ error: formatted.message });
+    }
+  });
+
   // Synthesize studio narration audio (WAV) using gemini-3.8-flash-lite-tts
   app.post('/api/ai/tts', async (req, res) => {
     if (!process.env.GEMINI_API_KEY) {

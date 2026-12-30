@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Copy, Check, Download, Wand2, Volume2 } from 'lucide-react';
+import { Copy, Check, Download, Wand2, Volume2, Sparkles } from 'lucide-react';
 import type { MakeoverScene, RoomProject } from '../types/studio';
 import {
   buildFullScriptText,
@@ -14,12 +14,85 @@ interface ScriptViewProps {
   onUpdateSceneById: (sceneId: string, patch: Partial<MakeoverScene>) => void;
 }
 
+const MAKEOVER_ROOM_OPTIONS = [
+  'Random',
+  "Teenage Boy's Bedroom",
+  "Teenage Girl's Bedroom",
+  'Cluttered Living Room',
+  'Messy Home Office',
+  'Cramped Kitchen',
+  'Master Suite',
+] as const;
+
+interface MakeoverPlanStep {
+  card_title: string;
+  action_type: 'Remove & Refresh Walls' | 'Swap & Rearrange Furniture' | 'Add Decor & Lighting';
+  image_edit_prompt: string;
+  voiceover_script: string;
+}
+
+interface MakeoverPlan {
+  room_type: string;
+  video_hook_badge: string;
+  base_image_prompt: string;
+  hook_voiceover: string;
+  steps: MakeoverPlanStep[];
+  outro_voiceover: string;
+}
+
 export function ScriptView({ project, onUpdateSceneById }: ScriptViewProps) {
   const { segments, totalSec } = computeSceneTimeline(project.scenes);
   const [copied, setCopied] = useState(false);
   const [busySceneId, setBusySceneId] = useState<string | null>(null);
   const [ttsBusyId, setTtsBusyId] = useState<string | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
+  const [selectedRoomType, setSelectedRoomType] = useState<string>('Random');
+  const [planBusy, setPlanBusy] = useState(false);
+  const [planError, setPlanError] = useState<string | null>(null);
+  const [planCopied, setPlanCopied] = useState(false);
+  const [makeoverPlan, setMakeoverPlan] = useState<MakeoverPlan | null>(null);
+
+  async function handleGenerateMakeoverPlan() {
+    setPlanError(null);
+    setPlanBusy(true);
+    try {
+      const res = await fetch('/api/ai/makeover-plan', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ roomType: selectedRoomType }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setPlanError(data.error || 'Could not generate 3-step makeover plan.');
+        return;
+      }
+      setMakeoverPlan(data as MakeoverPlan);
+    } catch {
+      setPlanError('Unable to reach the makeover director service.');
+    } finally {
+      setPlanBusy(false);
+    }
+  }
+
+  async function handleCopyPlanJson() {
+    if (!makeoverPlan) return;
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(makeoverPlan, null, 2));
+      setPlanCopied(true);
+      setTimeout(() => setPlanCopied(false), 1800);
+    } catch {
+      setPlanError('Could not copy JSON automatically. Use Download .json instead.');
+    }
+  }
+
+  function handleDownloadPlanJson() {
+    if (!makeoverPlan) return;
+    const slug = makeoverPlan.room_type.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+    triggerBlobDownload(
+      new Blob([JSON.stringify(makeoverPlan, null, 2)], { type: 'application/json;charset=utf-8' }),
+      `${slug}-makeover-plan.json`,
+    );
+  }
 
   async function handleCopy() {
     const text = buildFullScriptText(project);
@@ -170,6 +243,140 @@ export function ScriptView({ project, onUpdateSceneById }: ScriptViewProps) {
             {statusError}
           </div>
         )}
+
+        <section
+          aria-labelledby="makeover-director-heading"
+          className="rounded-lg border border-[var(--color-hairline-strong)] bg-[var(--color-surface)] p-5 space-y-4"
+        >
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div>
+              <h2
+                id="makeover-director-heading"
+                className="font-display text-lg font-semibold text-[var(--color-ink)]"
+              >
+                3-Step Makeover Director
+              </h2>
+              <p className="text-xs text-[var(--color-ink-muted)] mt-1">
+                Generate a locked-architecture Base + 3 sequential editing plan in strict JSON.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+              <label htmlFor="makeover-room-type" className="sr-only">
+                Room type
+              </label>
+              <select
+                id="makeover-room-type"
+                value={selectedRoomType}
+                onChange={(e) => setSelectedRoomType(e.target.value)}
+                className="px-3 py-2 rounded-md border border-[var(--color-hairline-strong)] bg-[var(--color-surface-elevated,transparent)] text-xs text-[var(--color-ink)] focus:outline-none focus:border-[var(--color-accent)]"
+              >
+                {MAKEOVER_ROOM_OPTIONS.map((room) => (
+                  <option key={room} value={room} className="bg-zinc-900 text-zinc-100">
+                    {room === 'Random' ? 'Random Room' : room}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={handleGenerateMakeoverPlan}
+                disabled={planBusy}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md bg-[var(--color-accent)] text-[var(--color-accent-ink)] hover:bg-[var(--color-accent-hover)] disabled:opacity-60 text-xs font-semibold transition-colors"
+              >
+                <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                {planBusy ? 'Planning…' : 'Generate 3-Step Plan'}
+              </button>
+            </div>
+          </div>
+
+          {planError && (
+            <div
+              role="alert"
+              className="p-3 rounded-md bg-red-950/50 border border-red-400/40 text-xs text-red-100"
+            >
+              {planError}
+            </div>
+          )}
+
+          {makeoverPlan && (
+            <div className="space-y-4 pt-3 border-t border-[var(--color-hairline)]">
+              <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                <div className="space-y-1">
+                  <p className="font-mono text-[11px] uppercase tracking-wider text-[var(--color-accent)]">
+                    {makeoverPlan.video_hook_badge}
+                  </p>
+                  <h3 className="font-display text-base font-semibold text-[var(--color-ink)]">
+                    {makeoverPlan.room_type}
+                  </h3>
+                  <p className="text-xs text-[var(--color-ink-muted)]">
+                    <span className="font-medium text-[var(--color-ink)]">Hook: </span>
+                    {makeoverPlan.hook_voiceover}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleCopyPlanJson}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-[var(--color-hairline-strong)] text-xs font-medium text-[var(--color-ink)] hover:border-[var(--color-accent)] transition-colors"
+                  >
+                    {planCopied ? (
+                      <Check className="w-3.5 h-3.5 text-[var(--color-accent)]" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
+                    {planCopied ? 'Copied' : 'Copy JSON'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDownloadPlanJson}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-[var(--color-hairline-strong)] text-xs font-medium text-[var(--color-ink)] hover:border-[var(--color-accent)] transition-colors"
+                  >
+                    <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                    Download .json
+                  </button>
+                </div>
+              </div>
+
+              <div className="rounded-md border border-[var(--color-hairline)] p-3 space-y-1">
+                <p className="font-mono text-[11px] text-[var(--color-ink-subtle)]">
+                  base_image_prompt
+                </p>
+                <p className="text-xs text-[var(--color-ink)] leading-relaxed">
+                  {makeoverPlan.base_image_prompt}
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                {makeoverPlan.steps.map((step, i) => (
+                  <article
+                    key={`${step.action_type}-${i}`}
+                    className="rounded-md border border-[var(--color-hairline)] p-3.5 space-y-2"
+                  >
+                    <div>
+                      <p className="font-mono text-[11px] text-[var(--color-accent)]">
+                        Step {i + 1} · {step.action_type}
+                      </p>
+                      <h4 className="font-display text-sm font-semibold text-[var(--color-ink)] mt-0.5">
+                        {step.card_title}
+                      </h4>
+                    </div>
+                    <p className="text-xs text-[var(--color-ink-muted)] leading-relaxed">
+                      <span className="font-medium text-[var(--color-ink)]">Voiceover: </span>
+                      {step.voiceover_script}
+                    </p>
+                    <p className="text-[11px] text-[var(--color-ink-subtle)] leading-relaxed">
+                      {step.image_edit_prompt}
+                    </p>
+                  </article>
+                ))}
+              </div>
+
+              <p className="text-xs text-[var(--color-ink-muted)]">
+                <span className="font-medium text-[var(--color-ink)]">Outro CTA: </span>
+                {makeoverPlan.outro_voiceover}
+              </p>
+            </div>
+          )}
+        </section>
 
         <div className="divide-y divide-[var(--color-hairline)]">
           {project.scenes.map((scene, index) => {
