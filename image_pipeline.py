@@ -282,6 +282,7 @@ def _run_ai_horde_job(
     status_url = f"https://aihorde.net/api/v2/generate/status/{job_id}"
     started = time.time()
     deadline = started + timeout_sec
+    last_status = "unknown"
     while time.time() < deadline:
         time.sleep(3)
         poll = requests.get(status_url, headers={"Client-Agent": headers["Client-Agent"]}, timeout=20)
@@ -307,12 +308,12 @@ def _run_ai_horde_job(
         elapsed = time.time() - started
         wait_hint = data.get("wait_time")
         queue_pos = data.get("queue_position")
+        last_status = (
+            f"queue={queue_pos}, wait_time={wait_hint}s, "
+            f"waiting={data.get('waiting')}, processing={data.get('processing')}"
+        )
         if int(elapsed) % 15 < 3:
-            print(
-                f"[ai_horde] Job {job_id[:8]} pending "
-                f"(elapsed={elapsed:.0f}s, queue={queue_pos}, wait_time={wait_hint}s, "
-                f"waiting={data.get('waiting')}, processing={data.get('processing')})"
-            )
+            print(f"[ai_horde] Job {job_id[:8]} pending (elapsed={elapsed:.0f}s, {last_status})")
         if (
             max_wait_hint_sec is not None
             and elapsed >= 9
@@ -324,7 +325,7 @@ def _run_ai_horde_job(
                 f"AI Horde queue wait_time ({wait_hint:.0f}s) exceeded {max_wait_hint_sec}s; switching workers."
             )
 
-    raise TimeoutError(f"AI Horde job {job_id} timed out after {timeout_sec}s.")
+    raise TimeoutError(f"AI Horde job {job_id} timed out after {timeout_sec}s ({last_status}).")
 
 
 AI_HORDE_PHOTOREAL_MODELS = [
@@ -338,17 +339,24 @@ AI_HORDE_PHOTOREAL_MODELS = [
 def _run_ai_horde_with_model_fallback(
     payload: dict[str, Any],
     output_path: str,
-    timeout_sec: int = 240,
+    timeout_sec: int = 360,
 ) -> str:
+    has_personal_key = bool(os.environ.get("AI_HORDE_API_KEY", "").strip())
+    if not has_personal_key:
+        # Anonymous requests sit behind registered users; send ONE job to all workers
+        # so queue position is never thrown away restarting from the back.
+        print(f"[ai_horde] Anonymous key detected; submitting across all workers ({timeout_sec}s budget)...")
+        return _run_ai_horde_job(payload, output_path, timeout_sec=timeout_sec)
+
     filtered_payload = {**payload, "models": AI_HORDE_PHOTOREAL_MODELS}
-    preferred_budget = max(35, min(60, timeout_sec // 4))
+    preferred_budget = max(45, min(90, timeout_sec // 3))
     started = time.time()
     try:
         return _run_ai_horde_job(
             filtered_payload,
             output_path,
             timeout_sec=preferred_budget,
-            max_wait_hint_sec=preferred_budget + 10,
+            max_wait_hint_sec=preferred_budget + 15,
         )
     except Exception as exc:
         if "kudosupfront" in str(exc).lower():
@@ -648,6 +656,15 @@ def call_cloudflare(
                 files={"input_image_0": ("reference.jpg", ref_bytes, "image/jpeg")},
                 timeout=DEFAULT_TIMEOUT_SEC,
             )
+            if response.status_code == 400 and "seed" in data:
+                data_no_seed = {k: v for k, v in data.items() if k != "seed"}
+                response = requests.post(
+                    url,
+                    headers=headers,
+                    data=data_no_seed,
+                    files={"input_image_0": ("reference.jpg", ref_bytes, "image/jpeg")},
+                    timeout=DEFAULT_TIMEOUT_SEC,
+                )
             _check_http_error(response, f"cloudflare:{model}")
             return _decode_and_save_response(response, output_path)
         except (RateLimitError, QuotaExhaustedError):
@@ -859,7 +876,7 @@ DEFAULT_ROUTES: list[ImageRoute] = [
             "width": 576,
             "height": 1024,
             "steps": 12,
-            "timeout_sec": 240,
+            "timeout_sec": 360,
         },
     ),
 ]
@@ -920,12 +937,12 @@ def generate_image(
                 return report
             except QuotaExhaustedError as exc:
                 _mark_route_exhausted(route.name)
-                err_msg = f"{route.name} (attempt {attempt}): {exc}"
+                err_msg = f"{route.name} (attempt {attempt}): {str(exc)[:280]}"
                 errors.append(err_msg)
                 print(f"[pipeline] Quota exhausted (skipping retries): {err_msg}")
                 break
             except RateLimitError as exc:
-                err_msg = f"{route.name} (attempt {attempt}): {exc}"
+                err_msg = f"{route.name} (attempt {attempt}): {str(exc)[:280]}"
                 errors.append(err_msg)
                 print(f"[pipeline] Rate limited: {err_msg}")
                 if attempt < total_attempts:
@@ -934,7 +951,7 @@ def generate_image(
                     print(f"[pipeline] Waiting {wait_s:.1f}s before retrying '{route.name}'...")
                     time.sleep(wait_s)
             except Exception as exc:
-                err_msg = f"{route.name} (attempt {attempt}): {exc}"
+                err_msg = f"{route.name} (attempt {attempt}): {str(exc)[:280]}"
                 errors.append(err_msg)
                 print(f"[pipeline] Failed: {err_msg}")
                 if _is_non_retryable_error(exc):
@@ -1208,7 +1225,7 @@ DEFAULT_TXT2IMG_ROUTES: list[TextToImageRoute] = [
         name="ai_horde",
         handler=call_ai_horde_txt2img,
         max_retries=0,
-        config={"steps": 12, "timeout_sec": 240},
+        config={"steps": 12, "timeout_sec": 360},
     ),
 ]
 
