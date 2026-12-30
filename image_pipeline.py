@@ -1,17 +1,18 @@
 """Redundant Image-to-Image generation pipeline with automatic fallback routes.
 
 Priority order (img2img):
-  1. gradio_hf    — Free Hugging Face Spaces via gradio_client (no API key required)
-  2. cloudflare   — Cloudflare Workers AI low-neuron @cf/black-forest-labs/flux-2-klein-4b
-  3. gemini_image — Native Google GenAI image editing via GEMINI_API_KEY (optional)
-  4. ai_horde     — Free anonymous community queue with smart wait-time & model fallback
+  1. cloudflare   — Cloudflare Workers AI low-neuron @cf/black-forest-labs/flux-2-klein-4b
+  2. hf_inference — Official Hugging Face Inference Providers Router (uses HF_TOKEN)
+  3. gradio_hf    — Free Hugging Face Spaces via gradio_client (no API key required)
+  4. gemini_image — Native Google GenAI image editing via GEMINI_API_KEY (optional)
+  5. ai_horde     — Free anonymous community queue with smart wait-time & model fallback
 
 Note: Stability AI permanently retired /v2beta/stable-image/* on Dec 10, 2026 (HTTP 410
 endpoint_sunset), and Cloudflare retired @cf/stabilityai/stable-diffusion-xl-base-1.0 on
 Nov 20, 2026 (HTTP 410 code 5028). Neither is used in the default route lists.
 
 Install dependencies:
-  pip install gradio_client google-genai requests Pillow
+  pip install gradio_client huggingface_hub google-genai requests Pillow
 """
 
 from __future__ import annotations
@@ -824,6 +825,72 @@ def call_stability_ai(
 
 
 # ---------------------------------------------------------------------------
+# Route: Official Hugging Face Inference Providers Router (uses HF_TOKEN)
+# ---------------------------------------------------------------------------
+HF_INFERENCE_EDIT_MODELS = (
+    "black-forest-labs/FLUX.1-Kontext-dev",
+    "Qwen/Qwen-Image-Edit",
+    "Qwen/Qwen-Image-Edit-2511",
+)
+
+
+def call_hf_inference_img2img(
+    input_img_path: str,
+    prompt: str,
+    output_path: str,
+    config: dict[str, Any],
+) -> str:
+    hf_token = os.environ.get("HF_TOKEN", "").strip()
+    if not hf_token:
+        raise RuntimeError("Missing HF_TOKEN environment variable.")
+
+    from huggingface_hub import InferenceClient
+
+    models = list(config.get("models") or HF_INFERENCE_EDIT_MODELS)
+    strength = float(config.get("denoising_strength", DEFAULT_DENOISING_STRENGTH))
+    timeout_sec = float(config.get("timeout_sec", 60))
+
+    with open(input_img_path, "rb") as fh:
+        input_bytes = fh.read()
+
+    last_err: Exception | None = None
+    for model_id in models:
+        def _run_model(mid: str = model_id) -> Image.Image:
+            client = InferenceClient(provider="auto", api_key=hf_token, timeout=timeout_sec)
+            try:
+                return client.image_to_image(
+                    image=input_bytes,
+                    prompt=prompt,
+                    model=mid,
+                    strength=strength,
+                )
+            except TypeError:
+                return client.image_to_image(
+                    image=input_bytes,
+                    prompt=prompt,
+                    model=mid,
+                )
+
+        try:
+            print(f"[hf_inference] Trying '{model_id}' via provider='auto'...")
+            pil_img = _run_with_timeout(_run_model, timeout_sec + 10, label=f"hf_inference:{model_id}")
+            buf = io.BytesIO()
+            pil_img.convert("RGB").save(buf, format="PNG")
+            return _save_image_bytes(buf.getvalue(), output_path)
+        except Exception as exc:
+            last_err = exc
+            msg = str(exc).lower()
+            if any(k in msg for k in ("402", "payment required", "monthly included credits", "exceeded your")):
+                raise QuotaExhaustedError(f"hf_inference credits exhausted: {exc}") from exc
+            if any(k in msg for k in ("401", "unauthorized", "invalid user token")):
+                raise
+            print(f"[hf_inference] Skipping '{model_id}': {str(exc)[:180]}")
+            continue
+
+    raise RuntimeError(f"All HF Inference Router models failed: {last_err}")
+
+
+# ---------------------------------------------------------------------------
 # Configurable Priority Route List (swap or add new routes here easily)
 # ---------------------------------------------------------------------------
 @dataclass
@@ -835,6 +902,30 @@ class ImageRoute:
 
 
 DEFAULT_ROUTES: list[ImageRoute] = [
+    ImageRoute(
+        name="cloudflare",
+        handler=call_cloudflare,
+        max_retries=0,
+        config={
+            "models": [
+                "@cf/black-forest-labs/flux-2-klein-4b",
+            ],
+            "denoising_strength": DEFAULT_DENOISING_STRENGTH,
+            "seed": DEFAULT_SEED,
+            "width": 576,
+            "height": 1024,
+        },
+    ),
+    ImageRoute(
+        name="hf_inference",
+        handler=call_hf_inference_img2img,
+        max_retries=0,
+        config={
+            "models": list(HF_INFERENCE_EDIT_MODELS),
+            "denoising_strength": DEFAULT_DENOISING_STRENGTH,
+            "timeout_sec": 60,
+        },
+    ),
     ImageRoute(
         name="gradio_hf",
         handler=call_gradio_hf,
@@ -850,20 +941,6 @@ DEFAULT_ROUTES: list[ImageRoute] = [
             "denoising_strength": DEFAULT_DENOISING_STRENGTH,
             "seed": DEFAULT_SEED,
             "space_timeout_sec": 45,
-        },
-    ),
-    ImageRoute(
-        name="cloudflare",
-        handler=call_cloudflare,
-        max_retries=0,
-        config={
-            "models": [
-                "@cf/black-forest-labs/flux-2-klein-4b",
-            ],
-            "denoising_strength": DEFAULT_DENOISING_STRENGTH,
-            "seed": DEFAULT_SEED,
-            "width": 576,
-            "height": 1024,
         },
     ),
     ImageRoute(

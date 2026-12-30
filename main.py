@@ -746,6 +746,7 @@ def regenerate_room_with_item(
     max_attempts: int = 2,
     denoising_strength: float | None = None,
     negative_prompt: str | None = None,
+    enforce_lock_phrase: bool = True,
 ) -> tuple[Image.Image, float, float]:
     """Generate sequential edited frame from exact previous output and verify change rendered."""
     best_img: Image.Image | None = None
@@ -756,10 +757,11 @@ def regenerate_room_with_item(
     for attempt in range(1, max_attempts + 1):
         prompt_text = regenerate_prompt
         if attempt > 1:
-            prompt_text = ensure_lock_command(
+            stronger = (
                 f"IMPORTANT — Make the transformation unmistakable and clearly visible in the scene: "
                 f"{item_name}. {regenerate_prompt}"
             )
+            prompt_text = ensure_lock_command(stronger) if enforce_lock_phrase else stronger
 
         with tempfile.TemporaryDirectory() as edit_tmp:
             in_path = str(Path(edit_tmp) / "reference.png")
@@ -770,17 +772,19 @@ def regenerate_room_with_item(
                 input_img_path=in_path,
                 prompt=prompt_text,
                 output_path=out_path,
-                enforce_lock_phrase=True,
+                enforce_lock_phrase=enforce_lock_phrase,
                 seed=seed + (attempt - 1) * 37,
                 denoising_strength=denoising_strength,
                 negative_prompt=negative_prompt,
             )
             if report["status"] != "success":
                 print("    === Image-to-Image Route Summary ===")
+                compact: list[str] = []
                 for err_line in report["errors"]:
                     print(f"    - {err_line}")
+                    compact.append(err_line[:110].replace("\n", " "))
                 raise RuntimeError(
-                    "All image-to-image routes failed:\n" + "\n".join(f"  - {e}" for e in report["errors"])
+                    "All image-to-image routes failed | " + " || ".join(compact)
                 )
             print(f"    Edited frame (attempt {attempt}/{max_attempts}) via route: {report['route_used']}")
             with Image.open(report["image_saved_to"]) as edited:
@@ -1495,6 +1499,7 @@ def build_video(
                             max_attempts=1,
                             denoising_strength=stage["denoising_strength"],
                             negative_prompt=stage["negative"],
+                            enforce_lock_phrase=False,
                         )
                         stage_img, aligned_x, aligned_y = cand_img, cx, cy
                         passed, missing = _verify_stage3_quality_gate(cand_img, recipe, gemini_api_key)
@@ -1521,6 +1526,7 @@ def build_video(
                         max_attempts=2,
                         denoising_strength=stage["denoising_strength"],
                         negative_prompt=stage["negative"],
+                        enforce_lock_phrase=False,
                     )
 
                 stage_audio = AudioFileClip(audio_paths[key])
