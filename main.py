@@ -1499,21 +1499,30 @@ def build_video(
                     aligned_x, aligned_y = stage["target_x_pct"], stage["target_y_pct"]
                     active_prompt = stage["positive"]
                     for retry_idx in range(3):
-                        cand_img, cx, cy = regenerate_room_with_item(
-                            current_room=current_room,
-                            regenerate_prompt=active_prompt,
-                            account_id=cloudflare_account_id,
-                            api_token=cloudflare_api_token,
-                            seed=base_seed + stage_num + retry_idx * 97,
-                            item_name=stage["title"],
-                            gemini_api_key=gemini_api_key,
-                            target_x_pct=stage["target_x_pct"],
-                            target_y_pct=stage["target_y_pct"],
-                            max_attempts=1,
-                            denoising_strength=stage["denoising_strength"],
-                            negative_prompt=stage["negative"],
-                            enforce_lock_phrase=False,
-                        )
+                        try:
+                            cand_img, cx, cy = regenerate_room_with_item(
+                                current_room=current_room,
+                                regenerate_prompt=active_prompt,
+                                account_id=cloudflare_account_id,
+                                api_token=cloudflare_api_token,
+                                seed=base_seed + stage_num + retry_idx * 97,
+                                item_name=stage["title"],
+                                gemini_api_key=gemini_api_key,
+                                target_x_pct=stage["target_x_pct"],
+                                target_y_pct=stage["target_y_pct"],
+                                max_attempts=1,
+                                denoising_strength=stage["denoising_strength"],
+                                negative_prompt=stage["negative"],
+                                enforce_lock_phrase=False,
+                            )
+                        except RuntimeError as retry_exc:
+                            if stage_img is not None:
+                                print(
+                                    f"    Stage 3 retry {retry_idx + 1}/3 skipped due to provider limits "
+                                    f"({str(retry_exc)[:120]}); keeping previous Stage 3 render."
+                                )
+                                break
+                            raise
                         stage_img, aligned_x, aligned_y = cand_img, cx, cy
                         passed, missing = _verify_stage3_quality_gate(cand_img, recipe, gemini_api_key)
                         if passed or retry_idx == 2:
@@ -1536,7 +1545,7 @@ def build_video(
                         gemini_api_key=gemini_api_key,
                         target_x_pct=stage["target_x_pct"],
                         target_y_pct=stage["target_y_pct"],
-                        max_attempts=2,
+                        max_attempts=1,
                         denoising_strength=stage["denoising_strength"],
                         negative_prompt=stage["negative"],
                         enforce_lock_phrase=False,
