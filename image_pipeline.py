@@ -243,6 +243,7 @@ def _is_non_retryable_error(exc: Exception) -> bool:
         or '"code":5028' in msg
         or "permission_denied" in msg
         or "billing" in msg
+        or "kudosupfront" in msg
     )
 
 
@@ -350,6 +351,8 @@ def _run_ai_horde_with_model_fallback(
             max_wait_hint_sec=preferred_budget + 10,
         )
     except Exception as exc:
+        if "kudosupfront" in str(exc).lower():
+            raise
         elapsed = time.time() - started
         remaining = max(60, int(timeout_sec - elapsed))
         print(
@@ -377,7 +380,7 @@ def call_ai_horde_img2img(
         "prompt": f"{prompt} ### blurry, distorted, low quality, cartoon, anime, changed background",
         "params": {
             "denoising_strength": strength,
-            "sampler_name": "k_euler_a",
+            "sampler_name": "k_euler",
             "steps": steps,
             "cfg_scale": 7.0,
             "width": width,
@@ -387,7 +390,7 @@ def call_ai_horde_img2img(
         "source_image": b64_img,
         "source_processing": "img2img",
         "trusted_workers": False,
-        "slow_workers": False,
+        "slow_workers": True,
         "nsfw": False,
         "r2": True,
     }
@@ -410,7 +413,7 @@ def call_ai_horde_txt2img(
     payload = {
         "prompt": f"{prompt} ### blurry, distorted, text, watermark, cartoon, anime, low quality",
         "params": {
-            "sampler_name": "k_euler_a",
+            "sampler_name": "k_euler",
             "steps": steps,
             "cfg_scale": 7.0,
             "width": width,
@@ -418,7 +421,7 @@ def call_ai_horde_txt2img(
             "seed": seed,
         },
         "trusted_workers": False,
-        "slow_workers": False,
+        "slow_workers": True,
         "nsfw": False,
         "r2": True,
     }
