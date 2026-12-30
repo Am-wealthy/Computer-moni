@@ -778,14 +778,27 @@ def regenerate_room_with_item(
                 negative_prompt=negative_prompt,
             )
             if report["status"] != "success":
-                print("    === Image-to-Image Route Summary ===")
-                compact: list[str] = []
+                short_lines: list[str] = []
                 for err_line in report["errors"]:
-                    print(f"    - {err_line}")
-                    compact.append(err_line[:110].replace("\n", " "))
-                raise RuntimeError(
-                    "All image-to-image routes failed | " + " || ".join(compact)
+                    clean = " ".join(str(err_line).split())
+                    if len(clean) > 95:
+                        clean = clean[:92] + "..."
+                    short_lines.append(f"  * {clean}")
+                summary_text = (
+                    "IMAGE ROUTE REPORT (copy all 5 lines):\n" + "\n".join(short_lines)
                 )
+                print(summary_text)
+                step_summary = os.environ.get("GITHUB_STEP_SUMMARY", "").strip()
+                if step_summary:
+                    try:
+                        with open(step_summary, "a", encoding="utf-8") as sf:
+                            sf.write("### Image Generation Route Report\n\n")
+                            for err_line in report["errors"]:
+                                sf.write(f"- `{str(err_line).replace(chr(10), ' ')[:260]}`\n")
+                            sf.write("\n")
+                    except OSError:
+                        pass
+                raise RuntimeError(summary_text)
             print(f"    Edited frame (attempt {attempt}/{max_attempts}) via route: {report['route_used']}")
             with Image.open(report["image_saved_to"]) as edited:
                 raw = edited.convert("RGB").copy()
@@ -1665,12 +1678,16 @@ def main() -> int:
     cloudflare_account_id = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
     cloudflare_api_token = os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
     gemini_api_key = require_env("GEMINI_API_KEY")
-    build_video(
-        cloudflare_account_id=cloudflare_account_id,
-        cloudflare_api_token=cloudflare_api_token,
-        gemini_api_key=gemini_api_key,
-        output_path=OUTPUT_VIDEO,
-    )
+    try:
+        build_video(
+            cloudflare_account_id=cloudflare_account_id,
+            cloudflare_api_token=cloudflare_api_token,
+            gemini_api_key=gemini_api_key,
+            output_path=OUTPUT_VIDEO,
+        )
+    except RuntimeError as exc:
+        print(f"\nFAILED:\n{exc}", flush=True)
+        return 1
     return 0
 
 
