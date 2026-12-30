@@ -1,12 +1,17 @@
 """Redundant Image-to-Image generation pipeline with automatic fallback routes.
 
-Priority order:
-  1. gradio_hf    — Free Hugging Face Space via gradio_client (no API key required)
-  2. cloudflare   — Cloudflare Workers AI free-tier native models (multipart img2img + SDXL fallback)
-  3. stability_ai — Stability AI REST API v2beta (paid/reliable fallback)
+Priority order (img2img):
+  1. gradio_hf    — Free Hugging Face Spaces via gradio_client (no API key required)
+  2. cloudflare   — Cloudflare Workers AI low-neuron @cf/black-forest-labs/flux-2-klein-4b
+  3. gemini_image — Native Google GenAI image editing via GEMINI_API_KEY (optional)
+  4. ai_horde     — Free anonymous community queue with smart wait-time & model fallback
+
+Note: Stability AI permanently retired /v2beta/stable-image/* on Dec 10, 2026 (HTTP 410
+endpoint_sunset), and Cloudflare retired @cf/stabilityai/stable-diffusion-xl-base-1.0 on
+Nov 20, 2026 (HTTP 410 code 5028). Neither is used in the default route lists.
 
 Install dependencies:
-  pip install gradio_client requests Pillow
+  pip install gradio_client google-genai requests Pillow
 """
 
 from __future__ import annotations
@@ -72,6 +77,26 @@ class RateLimitError(RuntimeError):
 
 class QuotaExhaustedError(RuntimeError):
     """Raised when a route's daily/billing quota is exhausted (non-retryable)."""
+
+
+_EXHAUSTED_ROUTES: set[str] = set()
+_EXHAUSTED_LOCK = threading.Lock()
+
+
+def reset_exhausted_routes() -> None:
+    """Clear the per-run exhausted-route cache (useful between runs or in tests)."""
+    with _EXHAUSTED_LOCK:
+        _EXHAUSTED_ROUTES.clear()
+
+
+def _is_route_exhausted(route_name: str) -> bool:
+    with _EXHAUSTED_LOCK:
+        return route_name in _EXHAUSTED_ROUTES
+
+
+def _mark_route_exhausted(route_name: str) -> None:
+    with _EXHAUSTED_LOCK:
+        _EXHAUSTED_ROUTES.add(route_name)
 
 
 def ensure_lock_command(delta_prompt: str, max_length: int = 2000) -> str:
@@ -212,6 +237,12 @@ def _is_non_retryable_error(exc: Exception) -> bool:
         or "401 client error" in msg
         or "unauthorized" in msg
         or "no route for that uri" in msg
+        or "endpoint_sunset" in msg
+        or "has been retired" in msg
+        or "http 410" in msg
+        or '"code":5028' in msg
+        or "permission_denied" in msg
+        or "billing" in msg
     )
 
 
@@ -224,7 +255,12 @@ def _horde_safe_dims(width: int, height: int) -> tuple[int, int]:
     return (512, 512)      # square (262,144 px)
 
 
-def _run_ai_horde_job(payload: dict[str, Any], output_path: str, timeout_sec: int = 180) -> str:
+def _run_ai_horde_job(
+    payload: dict[str, Any],
+    output_path: str,
+    timeout_sec: int = 150,
+    max_wait_hint_sec: int | None = None,
+) -> str:
     api_key = os.environ.get("AI_HORDE_API_KEY", "").strip() or "0000000000"
     headers = {
         "Content-Type": "application/json",
@@ -243,7 +279,8 @@ def _run_ai_horde_job(payload: dict[str, Any], output_path: str, timeout_sec: in
         raise RuntimeError(f"AI Horde did not return a job id: {submit.text[:300]}")
 
     status_url = f"https://aihorde.net/api/v2/generate/status/{job_id}"
-    deadline = time.time() + timeout_sec
+    started = time.time()
+    deadline = started + timeout_sec
     while time.time() < deadline:
         time.sleep(3)
         poll = requests.get(status_url, headers={"Client-Agent": headers["Client-Agent"]}, timeout=20)
@@ -266,6 +303,18 @@ def _run_ai_horde_job(payload: dict[str, Any], output_path: str, timeout_sec: in
             if img_ref.startswith("data:") and "," in img_ref:
                 img_ref = img_ref.split(",", 1)[1]
             return _save_image_bytes(base64.b64decode(img_ref), output_path)
+        elapsed = time.time() - started
+        wait_hint = data.get("wait_time")
+        if (
+            max_wait_hint_sec is not None
+            and elapsed >= 12
+            and isinstance(wait_hint, (int, float))
+            and wait_hint > max_wait_hint_sec
+            and int(data.get("processing", 0) or 0) == 0
+        ):
+            raise TimeoutError(
+                f"AI Horde queue wait_time ({wait_hint:.0f}s) exceeded {max_wait_hint_sec}s; switching workers."
+            )
 
     raise TimeoutError(f"AI Horde job {job_id} timed out after {timeout_sec}s.")
 
@@ -281,20 +330,26 @@ AI_HORDE_PHOTOREAL_MODELS = [
 def _run_ai_horde_with_model_fallback(
     payload: dict[str, Any],
     output_path: str,
-    timeout_sec: int = 70,
+    timeout_sec: int = 150,
 ) -> str:
     filtered_payload = {**payload, "models": AI_HORDE_PHOTOREAL_MODELS}
+    preferred_budget = max(45, min(65, timeout_sec // 2))
     started = time.time()
     try:
-        return _run_ai_horde_job(filtered_payload, output_path, timeout_sec=timeout_sec)
-    except TimeoutError:
-        raise
+        return _run_ai_horde_job(
+            filtered_payload,
+            output_path,
+            timeout_sec=preferred_budget,
+            max_wait_hint_sec=preferred_budget + 25,
+        )
     except Exception as exc:
         elapsed = time.time() - started
-        if elapsed > 20:
-            raise
-        print(f"[ai_horde] Preferred photorealistic models failed ({exc}); retrying without model filter...")
-        return _run_ai_horde_job(payload, output_path, timeout_sec=timeout_sec)
+        remaining = max(35, int(timeout_sec - elapsed))
+        print(
+            f"[ai_horde] Preferred photorealistic models failed/slow ({exc}); "
+            f"retrying across all workers ({remaining}s budget)..."
+        )
+        return _run_ai_horde_job(payload, output_path, timeout_sec=remaining)
 
 
 def call_ai_horde_img2img(
@@ -330,7 +385,7 @@ def call_ai_horde_img2img(
     return _run_ai_horde_with_model_fallback(
         payload,
         output_path,
-        timeout_sec=int(config.get("timeout_sec", 70)),
+        timeout_sec=int(config.get("timeout_sec", 150)),
     )
 
 
@@ -341,7 +396,7 @@ def call_ai_horde_txt2img(
 ) -> str:
     width, height = _horde_safe_dims(int(config.get("width", 576)), int(config.get("height", 1024)))
     seed = str(int(config.get("seed", DEFAULT_SEED)))
-    steps = int(config.get("steps", 16))
+    steps = int(config.get("steps", 14))
 
     payload = {
         "prompt": f"{prompt} ### blurry, distorted, text, watermark, cartoon, anime, low quality",
@@ -359,7 +414,7 @@ def call_ai_horde_txt2img(
     return _run_ai_horde_with_model_fallback(
         payload,
         output_path,
-        timeout_sec=int(config.get("timeout_sec", 70)),
+        timeout_sec=int(config.get("timeout_sec", 150)),
     )
 
 
@@ -532,7 +587,7 @@ def call_gradio_hf(
 
 
 # ---------------------------------------------------------------------------
-# Route 2: Cloudflare Workers AI (free-tier native Neurons)
+# Route 2: Cloudflare Workers AI (free-tier low-neuron FLUX.2 Klein 4B)
 # ---------------------------------------------------------------------------
 def call_cloudflare(
     input_img_path: str,
@@ -552,11 +607,9 @@ def call_cloudflare(
     models = config.get(
         "models",
         [
-            "@cf/stabilityai/stable-diffusion-xl-base-1.0",
-            "@cf/black-forest-labs/flux-2-klein-9b",
+            "@cf/black-forest-labs/flux-2-klein-4b",
         ],
     )
-    strength = float(config.get("denoising_strength", DEFAULT_DENOISING_STRENGTH))
     seed = int(config.get("seed", DEFAULT_SEED))
     width = int(config.get("width", 576))
     height = int(config.get("height", 1024))
@@ -567,40 +620,20 @@ def call_cloudflare(
         url = f"https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/run/{model}"
         try:
             ref_bytes = _encode_reference_jpeg(input_img_path, max_side=512)
-            if "flux-2" in model:
-                # FLUX.2 native Cloudflare models require multipart/form-data with input_image_0
-                data = {
-                    "prompt": prompt,
-                    "width": str(width),
-                    "height": str(height),
-                    "seed": str(seed),
-                }
-                response = requests.post(
-                    url,
-                    headers=headers,
-                    data=data,
-                    files={"input_image_0": ("reference.jpg", ref_bytes, "image/jpeg")},
-                    timeout=DEFAULT_TIMEOUT_SEC,
-                )
-            else:
-                # SDXL base 1.0 img2img JSON payload
-                b64_img = base64.b64encode(ref_bytes).decode("ascii")
-                payload = {
-                    "prompt": prompt,
-                    "image_b64": b64_img,
-                    "strength": strength,
-                    "num_steps": 20,
-                    "guidance": 7.5,
-                    "width": width,
-                    "height": height,
-                }
-                response = requests.post(
-                    url,
-                    headers={**headers, "Content-Type": "application/json"},
-                    json=payload,
-                    timeout=DEFAULT_TIMEOUT_SEC,
-                )
-
+            # FLUX.2 native Cloudflare models require multipart/form-data with input_image_0
+            data = {
+                "prompt": prompt,
+                "width": str(width),
+                "height": str(height),
+                "seed": str(seed),
+            }
+            response = requests.post(
+                url,
+                headers=headers,
+                data=data,
+                files={"input_image_0": ("reference.jpg", ref_bytes, "image/jpeg")},
+                timeout=DEFAULT_TIMEOUT_SEC,
+            )
             _check_http_error(response, f"cloudflare:{model}")
             return _decode_and_save_response(response, output_path)
         except (RateLimitError, QuotaExhaustedError):
@@ -613,7 +646,104 @@ def call_cloudflare(
 
 
 # ---------------------------------------------------------------------------
-# Route 3: Stability AI REST API v2beta (paid / high-reliability fallback)
+# Route 3: Native Google GenAI image editing/generation (uses GEMINI_API_KEY)
+# ---------------------------------------------------------------------------
+GEMINI_IMAGE_MODELS = (
+    "gemini-3.1-flash-lite-image",
+    "gemini-2.5-flash-image",
+)
+
+
+def _extract_gemini_image_bytes(response: Any) -> bytes | None:
+    candidates = getattr(response, "candidates", None) or []
+    for candidate in candidates:
+        content = getattr(candidate, "content", None)
+        parts = getattr(content, "parts", None) or []
+        for part in parts:
+            inline = getattr(part, "inline_data", None)
+            if inline is not None:
+                data = getattr(inline, "data", None)
+                if isinstance(data, (bytes, bytearray)) and data:
+                    return bytes(data)
+                if isinstance(data, str) and data.strip():
+                    return base64.b64decode(data)
+    return None
+
+
+def _run_gemini_image_request(
+    prompt: str,
+    output_path: str,
+    config: dict[str, Any],
+    input_img_path: str | None = None,
+) -> str:
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if not api_key:
+        raise RuntimeError("Missing GEMINI_API_KEY environment variable.")
+
+    from google import genai
+    from google.genai import types
+
+    models = list(config.get("models") or GEMINI_IMAGE_MODELS)
+    client = genai.Client(api_key=api_key)
+    contents: list[Any] = [prompt]
+    if input_img_path:
+        with Image.open(input_img_path) as ref:
+            contents.append(ref.convert("RGB").copy())
+
+    last_err: Exception | None = None
+    for model_name in models:
+        try:
+            response = client.models.generate_content(
+                model=model_name,
+                contents=contents,
+                config=types.GenerateContentConfig(response_modalities=["TEXT", "IMAGE"]),
+            )
+            raw_bytes = _extract_gemini_image_bytes(response)
+            if not raw_bytes:
+                raise RuntimeError(f"Gemini model '{model_name}' returned no image bytes.")
+            return _save_image_bytes(raw_bytes, output_path)
+        except Exception as exc:
+            msg = str(exc).lower()
+            if any(
+                k in msg
+                for k in (
+                    "resource_exhausted",
+                    "quota",
+                    "429",
+                    "billing",
+                    "permission_denied",
+                    "forbidden",
+                )
+            ):
+                raise QuotaExhaustedError(f"gemini_image:{model_name} unavailable: {exc}") from exc
+            last_err = exc
+            if any(k in msg for k in ("not found", "404", "unsupported", "deprecated")):
+                continue
+            if _is_non_retryable_error(exc):
+                raise
+    raise RuntimeError(f"All Gemini image models failed: {last_err}")
+
+
+def call_gemini_img2img(
+    input_img_path: str,
+    prompt: str,
+    output_path: str,
+    config: dict[str, Any],
+) -> str:
+    return _run_gemini_image_request(prompt, output_path, config, input_img_path=input_img_path)
+
+
+def call_gemini_txt2img(
+    prompt: str,
+    output_path: str,
+    config: dict[str, Any],
+) -> str:
+    return _run_gemini_image_request(prompt, output_path, config, input_img_path=None)
+
+
+# ---------------------------------------------------------------------------
+# Deprecated: Stability AI Image APIs (permanently retired Dec 10, 2026 — HTTP 410)
+# Kept only for backwards-compatible import signatures; not in default routes.
 # ---------------------------------------------------------------------------
 def call_stability_ai(
     input_img_path: str,
@@ -674,14 +804,35 @@ DEFAULT_ROUTES: list[ImageRoute] = [
         max_retries=0,
         config={
             "space_ids": [
+                "multimodalart/Qwen-Image-Edit-Fast",
                 "black-forest-labs/FLUX.1-Kontext-Dev",
                 "Qwen/Qwen-Image-Edit",
-                "multimodalart/stable-diffusion-xl",
+                "akhaliq/Qwen-Image-Edit-2509",
             ],
             "denoising_strength": DEFAULT_DENOISING_STRENGTH,
             "seed": DEFAULT_SEED,
             "space_timeout_sec": 45,
         },
+    ),
+    ImageRoute(
+        name="cloudflare",
+        handler=call_cloudflare,
+        max_retries=0,
+        config={
+            "models": [
+                "@cf/black-forest-labs/flux-2-klein-4b",
+            ],
+            "denoising_strength": DEFAULT_DENOISING_STRENGTH,
+            "seed": DEFAULT_SEED,
+            "width": 576,
+            "height": 1024,
+        },
+    ),
+    ImageRoute(
+        name="gemini_image",
+        handler=call_gemini_img2img,
+        max_retries=0,
+        config={"models": list(GEMINI_IMAGE_MODELS)},
     ),
     ImageRoute(
         name="ai_horde",
@@ -692,34 +843,8 @@ DEFAULT_ROUTES: list[ImageRoute] = [
             "seed": DEFAULT_SEED,
             "width": 576,
             "height": 1024,
-            "steps": 16,
-            "timeout_sec": 70,
-        },
-    ),
-    ImageRoute(
-        name="cloudflare",
-        handler=call_cloudflare,
-        max_retries=0,
-        config={
-            "models": [
-                "@cf/stabilityai/stable-diffusion-xl-base-1.0",
-                "@cf/black-forest-labs/flux-2-klein-9b",
-            ],
-            "denoising_strength": DEFAULT_DENOISING_STRENGTH,
-            "seed": DEFAULT_SEED,
-            "width": 576,
-            "height": 1024,
-        },
-    ),
-    ImageRoute(
-        name="stability_ai",
-        handler=call_stability_ai,
-        max_retries=0,
-        config={
-            "endpoint": "https://api.stability.ai/v2beta/stable-image/generate/sd3",
-            "model": "sd3",
-            "denoising_strength": DEFAULT_DENOISING_STRENGTH,
-            "seed": DEFAULT_SEED,
+            "steps": 14,
+            "timeout_sec": 150,
         },
     ),
 ]
@@ -749,6 +874,10 @@ def generate_image(
     errors: list[str] = []
 
     for route in active_routes:
+        if _is_route_exhausted(route.name):
+            print(f"[pipeline] Skipping '{route.name}' (marked exhausted earlier in this run).")
+            errors.append(f"{route.name}: skipped (quota exhausted earlier in run)")
+            continue
         total_attempts = 1 + max(0, route.max_retries)
         cfg = {**route.config, **({"seed": int(seed)} if seed is not None else {})}
         for attempt in range(1, total_attempts + 1):
@@ -775,6 +904,7 @@ def generate_image(
                 print(json.dumps(report, indent=2))
                 return report
             except QuotaExhaustedError as exc:
+                _mark_route_exhausted(route.name)
                 err_msg = f"{route.name} (attempt {attempt}): {exc}"
                 errors.append(err_msg)
                 print(f"[pipeline] Quota exhausted (skipping retries): {err_msg}")
@@ -812,10 +942,11 @@ def generate_image(
 # ---------------------------------------------------------------------------
 # Redundant Text-to-Image Routes (used for base room & item previews)
 # Priority:
-#   1. gradio_flux_schnell — Free HF Space (black-forest-labs/FLUX.1-schnell)
-#   2. pollinations        — Free no-key endpoint (image.pollinations.ai)
-#   3. cloudflare          — Cloudflare Workers AI free-tier daily Neurons
-#   4. stability_ai        — Stability AI SD3 REST API (optional paid fallback)
+#   1. pollinations        — Free no-key endpoint (image.pollinations.ai)
+#   2. gradio_flux_schnell — Free HF Space (black-forest-labs/FLUX.1-schnell)
+#   3. cloudflare          — Cloudflare Workers AI low-neuron flux-2-klein-4b
+#   4. gemini_image        — Native Google GenAI image generation via GEMINI_API_KEY
+#   5. ai_horde            — Free anonymous community queue (150s smart fallback)
 # ---------------------------------------------------------------------------
 def _make_gradio_client(space_id: str) -> Any:
     from gradio_client import Client
@@ -958,7 +1089,7 @@ def call_cloudflare_txt2img(
     if "/" in account_id or "http" in account_id.lower():
         raise RuntimeError("CLOUDFLARE_ACCOUNT_ID must be the raw Account ID without URL or slashes.")
 
-    model = config.get("model", "@cf/black-forest-labs/flux-2-klein-9b")
+    model = config.get("model", "@cf/black-forest-labs/flux-2-klein-4b")
     width = int(config.get("width", 576))
     height = int(config.get("height", 1024))
     seed = int(config.get("seed", DEFAULT_SEED))
@@ -1047,25 +1178,22 @@ DEFAULT_TXT2IMG_ROUTES: list[TextToImageRoute] = [
         },
     ),
     TextToImageRoute(
-        name="ai_horde",
-        handler=call_ai_horde_txt2img,
-        max_retries=0,
-        config={"steps": 16, "timeout_sec": 70},
-    ),
-    TextToImageRoute(
         name="cloudflare",
         handler=call_cloudflare_txt2img,
         max_retries=0,
-        config={"model": "@cf/black-forest-labs/flux-2-klein-9b"},
+        config={"model": "@cf/black-forest-labs/flux-2-klein-4b"},
     ),
     TextToImageRoute(
-        name="stability_ai",
-        handler=call_stability_ai_txt2img,
+        name="gemini_image",
+        handler=call_gemini_txt2img,
         max_retries=0,
-        config={
-            "endpoint": "https://api.stability.ai/v2beta/stable-image/generate/sd3",
-            "model": "sd3",
-        },
+        config={"models": list(GEMINI_IMAGE_MODELS)},
+    ),
+    TextToImageRoute(
+        name="ai_horde",
+        handler=call_ai_horde_txt2img,
+        max_retries=0,
+        config={"steps": 14, "timeout_sec": 150},
     ),
 ]
 
@@ -1083,6 +1211,10 @@ def generate_text_to_image(
     errors: list[str] = []
 
     for route in active_routes:
+        if _is_route_exhausted(route.name):
+            print(f"[txt2img] Skipping '{route.name}' (marked exhausted earlier in this run).")
+            errors.append(f"{route.name}: skipped (quota exhausted earlier in run)")
+            continue
         total_attempts = 1 + max(0, route.max_retries)
         cfg = {**route.config, "width": width, "height": height, "seed": seed}
         for attempt in range(1, total_attempts + 1):
@@ -1104,6 +1236,7 @@ def generate_text_to_image(
                 print(json.dumps(report, indent=2))
                 return report
             except QuotaExhaustedError as exc:
+                _mark_route_exhausted(route.name)
                 err_msg = f"{route.name} (attempt {attempt}): {exc}"
                 errors.append(err_msg)
                 print(f"[txt2img] Quota exhausted (skipping retries): {err_msg}")

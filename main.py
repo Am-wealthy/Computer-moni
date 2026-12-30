@@ -90,7 +90,7 @@ GEMINI_MODELS = [
     "gemini-2.5-flash",
 ]
 GEMINI_MODEL = GEMINI_MODELS[0]
-CLOUDFLARE_IMAGE_MODEL = "@cf/black-forest-labs/flux-2-klein-9b"
+CLOUDFLARE_IMAGE_MODEL = "@cf/black-forest-labs/flux-2-klein-4b"
 
 BASE_ENVIRONMENT_PROMPTS = [
     (
