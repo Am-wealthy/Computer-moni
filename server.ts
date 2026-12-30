@@ -193,15 +193,30 @@ async function startServer() {
 
     const requestedRoom =
       typeof req.body?.roomType === 'string' ? req.body.roomType.trim().slice(0, 80) : '';
+    const roomDescription =
+      typeof req.body?.roomDescription === 'string' ? req.body.roomDescription.trim().slice(0, 500) : '';
+    const issuesToFix =
+      typeof req.body?.issuesToFix === 'string' ? req.body.issuesToFix.trim().slice(0, 500) : '';
+    const paletteName =
+      typeof req.body?.paletteName === 'string' ? req.body.paletteName.trim().slice(0, 120) : '';
+    const paletteColors =
+      typeof req.body?.paletteColors === 'string' ? req.body.paletteColors.trim().slice(0, 320) : '';
+    const paletteLighting =
+      typeof req.body?.paletteLighting === 'string' ? req.body.paletteLighting.trim().slice(0, 240) : '';
+
     const chosenRoom =
       requestedRoom && requestedRoom.toLowerCase() !== 'random'
         ? requestedRoom
         : MAKEOVER_ROOM_TYPES[Math.floor(Math.random() * MAKEOVER_ROOM_TYPES.length)];
 
     const directorPrompt = [
-      'You are an expert interior design director and AI image-prompt engineer creating a 3-step home makeover video.',
+      roomDescription
+        ? 'You are an expert interior design director and AI image-prompt engineer creating a 3-step home makeover video starting from an EXISTING real room photograph.'
+        : 'You are an expert interior design director and AI image-prompt engineer creating a 3-step home makeover video.',
       `Room type for this run: ${chosenRoom}.`,
-      'Start with the room fully furnished with beds, chairs, tables, and everyday items, but poorly arranged, mismatched, and cluttered. Transform it step-by-step into a cohesive, professionally designed space by removing clutter, swapping/rearranging furniture, and adding decor and lighting.',
+      roomDescription
+        ? `What is currently in the photo: ${roomDescription}\nKey eyesores to remove or fix: ${issuesToFix || 'Remove visual clutter and harmonize mismatched colors.'}${paletteName ? `\nTarget Color-Harmony Palette (keep unique for this run): ${paletteName} — ${paletteColors}` : ''}${paletteLighting ? `\nTarget Lighting Mood: ${paletteLighting}` : ''}`
+        : 'Start with the room fully furnished with beds, chairs, tables, and everyday items, but poorly arranged, mismatched, and cluttered. Transform it step-by-step into a cohesive, professionally designed space by removing clutter, swapping/rearranging furniture, and adding decor and lighting.',
       'Strict Rules for Visual Consistency:\n1. Lock the Architecture: The camera angle, window placement, doors, flooring, and ceiling must remain 100% identical across all 4 images (Base + 3 Steps).\n2. Sequential Editing: Each step must build directly on the previous image. Explicitly state what stays the same in every prompt.\n3. Exact Audio-Visual Match: The voiceover script for each step must describe only the exact visual change happening in that step (e.g., do not say "evening glow" if daylight is still coming through the window, and do not say "main wall" if the ceiling is also painted).',
       `Return strictly valid JSON with room_type, video_hook_badge (2-3 words ALL CAPS), base_image_prompt (ending with "${BASE_PROMPT_SUFFIX}"), hook_voiceover (max 15 words), steps (exactly 3 objects with card_title 2-3 words, action_type strictly one of "Remove & Refresh Walls" | "Swap & Rearrange Furniture" | "Add Decor & Lighting", image_edit_prompt starting with "Based on the previous image...", voiceover_script max 25 words), and outro_voiceover (max 10 words).`,
     ].join('\n\n');

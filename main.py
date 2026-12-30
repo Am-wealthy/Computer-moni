@@ -33,6 +33,11 @@ from makeover_director import (
     get_fallback_makeover_plan,
     normalize_makeover_plan,
 )
+from room_library import (
+    build_real_room_director_prompt,
+    get_fallback_plan_for_room,
+    pick_next_base_room,
+)
 from quality_rules import (
     SAFE_X_MAX,
     SAFE_X_MIN,
@@ -1193,13 +1198,21 @@ def _build_animated_clip(
 def plan_home_makeover_with_gemini(
     gemini_api_key: str,
     chosen_room_type: str | None = None,
+    room_entry: dict[str, Any] | None = None,
+    palette_choice: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Generate the strict 3-step home makeover JSON plan (Base + 3 sequential steps)."""
-    room_type = chosen_room_type if chosen_room_type in ROOM_TYPES else random.choice(ROOM_TYPES)
-    prompt = build_director_prompt(room_type)
+    if room_entry is not None and palette_choice is not None:
+        room_type = room_entry["room_type"]
+        prompt = build_real_room_director_prompt(room_entry, palette_choice)
+        fallback_fn = lambda: get_fallback_plan_for_room(room_entry, palette_choice)
+    else:
+        room_type = chosen_room_type if chosen_room_type in ROOM_TYPES else random.choice(ROOM_TYPES)
+        prompt = build_director_prompt(room_type)
+        fallback_fn = lambda: get_fallback_makeover_plan(room_type)
 
     if not gemini_api_key:
-        return get_fallback_makeover_plan(room_type)
+        return fallback_fn()
 
     client = genai.Client(api_key=gemini_api_key)
     last_err: Exception | None = None
@@ -1232,7 +1245,7 @@ def plan_home_makeover_with_gemini(
                 break
 
     print(f"    All Gemini models hit errors ({last_err}); using structured fallback plan for '{room_type}'.")
-    return get_fallback_makeover_plan(room_type)
+    return fallback_fn()
 
 
 def _draw_step_card_overlay(
@@ -1337,12 +1350,33 @@ def build_video(
 ) -> None:
     base_seed = DEFAULT_SEED + random.randint(0, 500)
 
+    selected_room_entry: dict[str, Any] | None = None
+    selected_palette: dict[str, str] | None = None
+    try:
+        selected_room_entry, selected_palette = pick_next_base_room()
+        print(
+            f"0/6 Selected real room photo '{selected_room_entry['room_type']}' "
+            f"({selected_room_entry['filename']}) · Palette: '{selected_palette['name']}'"
+        )
+    except FileNotFoundError as exc:
+        print(f"0/6 Real room library unavailable ({exc}); falling back to generated base room.")
+
     print(f"1/6 Planning 3-step home makeover JSON with {GEMINI_MODEL}...")
-    plan = plan_home_makeover_with_gemini(gemini_api_key)
+    plan = plan_home_makeover_with_gemini(
+        gemini_api_key,
+        room_entry=selected_room_entry,
+        palette_choice=selected_palette,
+    )
     print(json.dumps(plan, indent=2))
 
-    print(f"2/6 Generating fully furnished cluttered base room for '{plan['room_type']}' (1080x1920 clean crop)...")
-    base_room = generate_base_room(seed=base_seed, prompt=plan["base_image_prompt"])
+    if selected_room_entry is not None:
+        print(f"2/6 Loading & framing real room photo '{selected_room_entry['path']}' (1080x1920 clean crop)...")
+        with Image.open(selected_room_entry["path"]) as src_img:
+            raw_room = src_img.convert("RGB").copy()
+        base_room = _clean_crop_image(raw_room)
+    else:
+        print(f"2/6 Generating fully furnished cluttered base room for '{plan['room_type']}' (1080x1920 clean crop)...")
+        base_room = generate_base_room(seed=base_seed, prompt=plan["base_image_prompt"])
 
     opened_audio: list[AudioFileClip] = []
     opened_videos: list[Any] = []

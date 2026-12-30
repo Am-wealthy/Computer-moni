@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Copy, Check, Download, Wand2, Volume2, Sparkles } from 'lucide-react';
+import { Copy, Check, Download, Wand2, Volume2, Sparkles, Shuffle } from 'lucide-react';
 import type { MakeoverScene, RoomProject } from '../types/studio';
 import {
   buildFullScriptText,
@@ -8,21 +8,17 @@ import {
   getProjectLockedVoice,
 } from '../utils/studioMath';
 import { triggerBlobDownload } from '../utils/videoExporter';
+import {
+  ROOM_LIBRARY,
+  pickNextRoomAndPalette,
+  type RoomColorPalette,
+  type RoomLibraryItem,
+} from '../data/roomLibrary';
 
 interface ScriptViewProps {
   project: RoomProject;
   onUpdateSceneById: (sceneId: string, patch: Partial<MakeoverScene>) => void;
 }
-
-const MAKEOVER_ROOM_OPTIONS = [
-  'Random',
-  "Teenage Boy's Bedroom",
-  "Teenage Girl's Bedroom",
-  'Cluttered Living Room',
-  'Messy Home Office',
-  'Cramped Kitchen',
-  'Master Suite',
-] as const;
 
 interface MakeoverPlanStep {
   card_title: string;
@@ -46,7 +42,11 @@ export function ScriptView({ project, onUpdateSceneById }: ScriptViewProps) {
   const [busySceneId, setBusySceneId] = useState<string | null>(null);
   const [ttsBusyId, setTtsBusyId] = useState<string | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
-  const [selectedRoomType, setSelectedRoomType] = useState<string>('Random');
+  const [selectedLibraryId, setSelectedLibraryId] = useState<string>('auto');
+  const [activeSelection, setActiveSelection] = useState<{
+    room: RoomLibraryItem;
+    palette: RoomColorPalette;
+  } | null>(null);
   const [planBusy, setPlanBusy] = useState(false);
   const [planError, setPlanError] = useState<string | null>(null);
   const [planCopied, setPlanCopied] = useState(false);
@@ -55,11 +55,22 @@ export function ScriptView({ project, onUpdateSceneById }: ScriptViewProps) {
   async function handleGenerateMakeoverPlan() {
     setPlanError(null);
     setPlanBusy(true);
+    const chosen = pickNextRoomAndPalette(
+      selectedLibraryId === 'auto' ? null : selectedLibraryId,
+    );
+    setActiveSelection(chosen);
     try {
       const res = await fetch('/api/ai/makeover-plan', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ roomType: selectedRoomType }),
+        body: JSON.stringify({
+          roomType: chosen.room.roomType,
+          roomDescription: chosen.room.description,
+          issuesToFix: chosen.room.issuesToFix,
+          paletteName: chosen.palette.name,
+          paletteColors: chosen.palette.colors,
+          paletteLighting: chosen.palette.lighting,
+        }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -257,25 +268,22 @@ export function ScriptView({ project, onUpdateSceneById }: ScriptViewProps) {
                 3-Step Makeover Director
               </h2>
               <p className="text-xs text-[var(--color-ink-muted)] mt-1">
-                Generate a locked-architecture Base + 3 sequential editing plan in strict JSON.
+                Rotates through your 10 real room photos with fresh color-matching palettes so no two videos look alike.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-              <label htmlFor="makeover-room-type" className="sr-only">
-                Room type
-              </label>
-              <select
-                id="makeover-room-type"
-                value={selectedRoomType}
-                onChange={(e) => setSelectedRoomType(e.target.value)}
-                className="px-3 py-2 rounded-md border border-[var(--color-hairline-strong)] bg-[var(--color-surface-elevated,transparent)] text-xs text-[var(--color-ink)] focus:outline-none focus:border-[var(--color-accent)]"
+              <button
+                type="button"
+                onClick={() => setSelectedLibraryId('auto')}
+                className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-md border text-xs font-medium transition-colors ${
+                  selectedLibraryId === 'auto'
+                    ? 'border-[var(--color-accent)] text-[var(--color-accent)] bg-[var(--color-accent)]/10'
+                    : 'border-[var(--color-hairline-strong)] text-[var(--color-ink-muted)] hover:text-[var(--color-ink)]'
+                }`}
               >
-                {MAKEOVER_ROOM_OPTIONS.map((room) => (
-                  <option key={room} value={room} className="bg-zinc-900 text-zinc-100">
-                    {room === 'Random' ? 'Random Room' : room}
-                  </option>
-                ))}
-              </select>
+                <Shuffle className="w-3.5 h-3.5" aria-hidden="true" />
+                Auto-Rotate Unused
+              </button>
               <button
                 type="button"
                 onClick={handleGenerateMakeoverPlan}
@@ -287,6 +295,56 @@ export function ScriptView({ project, onUpdateSceneById }: ScriptViewProps) {
               </button>
             </div>
           </div>
+
+          <div
+            aria-label="Real room photo library"
+            className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 pt-1"
+          >
+            {ROOM_LIBRARY.map((room) => {
+              const isSelected = selectedLibraryId === room.id;
+              return (
+                <button
+                  key={room.id}
+                  type="button"
+                  onClick={() => setSelectedLibraryId(room.id)}
+                  className={`group relative overflow-hidden rounded-md border text-left transition-colors ${
+                    isSelected
+                      ? 'border-[var(--color-accent)] ring-1 ring-[var(--color-accent)]'
+                      : 'border-[var(--color-hairline-strong)] hover:border-white/30'
+                  }`}
+                >
+                  <div className="aspect-[4/3] w-full overflow-hidden bg-black/30">
+                    <img
+                      src={room.imageUrl}
+                      alt={room.roomType}
+                      className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
+                    />
+                  </div>
+                  <p className="px-2 py-1.5 text-[11px] font-medium text-[var(--color-ink)] truncate">
+                    {room.label}
+                  </p>
+                </button>
+              );
+            })}
+          </div>
+
+          {activeSelection && (
+            <div className="flex items-center gap-3 rounded-md border border-[var(--color-hairline)] p-2.5">
+              <img
+                src={activeSelection.room.imageUrl}
+                alt={activeSelection.room.roomType}
+                className="h-12 w-16 rounded object-cover shrink-0 border border-[var(--color-hairline-strong)]"
+              />
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-[var(--color-ink)] truncate">
+                  {activeSelection.room.roomType}
+                </p>
+                <p className="text-[11px] text-[var(--color-accent)] truncate">
+                  Palette: {activeSelection.palette.name}
+                </p>
+              </div>
+            </div>
+          )}
 
           {planError && (
             <div
