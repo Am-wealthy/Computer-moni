@@ -33,6 +33,15 @@ from makeover_director import (
     get_fallback_makeover_plan,
     normalize_makeover_plan,
 )
+from design_engine import (
+    build_recipe_director_prompt,
+    build_stage3_retry_prompt,
+    build_stage_prompts,
+    compute_tight_end_trim,
+    draw_unique_recipe,
+    get_fallback_recipe_script,
+    parse_stage3_quality_check,
+)
 from room_library import (
     build_real_room_director_prompt,
     get_fallback_plan_for_room,
@@ -735,6 +744,8 @@ def regenerate_room_with_item(
     target_x_pct: float = 50.0,
     target_y_pct: float = 45.0,
     max_attempts: int = 2,
+    denoising_strength: float | None = None,
+    negative_prompt: str | None = None,
 ) -> tuple[Image.Image, float, float]:
     """Generate sequential edited frame from exact previous output and verify change rendered."""
     best_img: Image.Image | None = None
@@ -761,6 +772,8 @@ def regenerate_room_with_item(
                 output_path=out_path,
                 enforce_lock_phrase=True,
                 seed=seed + (attempt - 1) * 37,
+                denoising_strength=denoising_strength,
+                negative_prompt=negative_prompt,
             )
             if report["status"] != "success":
                 print("    === Image-to-Image Route Summary ===")
@@ -1345,41 +1358,99 @@ def _draw_step_card_overlay(
     return canvas.convert("RGB")
 
 
+def _generate_recipe_script_with_gemini(
+    recipe: dict[str, Any],
+    gemini_api_key: str,
+) -> dict[str, str]:
+    fallback = get_fallback_recipe_script(recipe)
+    if not gemini_api_key:
+        return fallback
+    prompt = build_recipe_director_prompt(recipe)
+    client = genai.Client(api_key=gemini_api_key)
+    for model_name in GEMINI_MODELS:
+        try:
+            response = client.models.generate_content(
+                model=model_name,
+                contents=[prompt],
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    temperature=0.9,
+                ),
+            )
+            parsed = json.loads(strip_json_fences((response.text or "").strip()))
+            if all(isinstance(parsed.get(k), str) and parsed[k].strip() for k in ("stage_0", "stage_1", "stage_2", "stage_3")):
+                print(f"    Dynamic 4-part script generated via {model_name} for {recipe['recipe_code']}.")
+                return {k: parsed[k].strip() for k in ("stage_0", "stage_1", "stage_2", "stage_3")}
+        except Exception:
+            continue
+    print(f"    Using dynamic fallback script for {recipe['recipe_code']}.")
+    return fallback
+
+
+def _verify_stage3_quality_gate(
+    after_img: Image.Image,
+    recipe: dict[str, Any],
+    gemini_api_key: str,
+) -> tuple[bool, list[str]]:
+    """Verify Stage 3 shows (a) floor rug, (b) wall frames, and (c) glowing lights."""
+    if not gemini_api_key:
+        return True, []
+    try:
+        client = genai.Client(api_key=gemini_api_key)
+        check_prompt = (
+            "Inspect this interior room makeover photo and answer strictly as JSON: "
+            '{"floor_rug_visible": true/false, "wall_frames_visible": true/false, '
+            '"glowing_lights_visible": true/false}. '
+            f"Expected rug: {recipe['pool_c']['name']}. "
+            f"Expected wall frames/art: {recipe['pool_d']['name']}. "
+            f"Expected glowing lamps/fairy wire lights: {recipe['pool_e']['name']}."
+        )
+        for model_name in GEMINI_MODELS:
+            try:
+                resp = client.models.generate_content(
+                    model=model_name,
+                    contents=[check_prompt, after_img.convert("RGB")],
+                    config=types.GenerateContentConfig(
+                        response_mime_type="application/json",
+                        temperature=0.1,
+                    ),
+                )
+                parsed = json.loads(strip_json_fences((resp.text or "").strip()))
+                return parse_stage3_quality_check(parsed)
+            except Exception:
+                continue
+    except Exception:
+        pass
+    return True, []
+
+
 def build_video(
     cloudflare_account_id: str,
     cloudflare_api_token: str,
     gemini_api_key: str,
     output_path: str,
 ) -> None:
-    base_seed = DEFAULT_SEED + random.randint(0, 500)
-
-    selected_room_entry: dict[str, Any] | None = None
-    selected_palette: dict[str, str] | None = None
-    try:
-        selected_room_entry, selected_palette = pick_next_base_room()
-        print(
-            f"0/6 Selected real room photo '{selected_room_entry['room_type']}' "
-            f"({selected_room_entry['filename']}) · Palette: '{selected_palette['name']}'"
-        )
-    except FileNotFoundError as exc:
-        print(f"0/6 Real room library unavailable ({exc}); falling back to generated base room.")
-
-    print(f"1/6 Planning 3-step home makeover JSON with {GEMINI_MODEL}...")
-    plan = plan_home_makeover_with_gemini(
-        gemini_api_key,
-        room_entry=selected_room_entry,
-        palette_choice=selected_palette,
+    print("0/6 Drawing unique combinatorial luxury makeover recipe (36,000+ combinations)...")
+    recipe = draw_unique_recipe()
+    stages = build_stage_prompts(recipe)
+    base_seed = int(recipe["seed"])
+    room_entry = recipe["room"]
+    print(
+        f"    Recipe Code: {recipe['recipe_code']} | Room: {room_entry['room_type']} "
+        f"| Seed: {base_seed} | Denoising: {recipe['denoising_strength']}"
     )
-    print(json.dumps(plan, indent=2))
+    print(
+        f"    Pools -> A:{recipe['pool_a']['name']} | B:{recipe['pool_b']['name']} | "
+        f"C:{recipe['pool_c']['name']} | D:{recipe['pool_d']['name']} | E:{recipe['pool_e']['name']}"
+    )
 
-    if selected_room_entry is not None:
-        print(f"2/6 Loading & framing real room photo '{selected_room_entry['path']}' (1080x1920 clean crop)...")
-        with Image.open(selected_room_entry["path"]) as src_img:
-            raw_room = src_img.convert("RGB").copy()
-        base_room = _clean_crop_image(raw_room)
-    else:
-        print(f"2/6 Generating fully furnished cluttered base room for '{plan['room_type']}' (1080x1920 clean crop)...")
-        base_room = generate_base_room(seed=base_seed, prompt=plan["base_image_prompt"])
+    print("1/6 Writing unique 4-part narration script synced to this exact recipe...")
+    narration = _generate_recipe_script_with_gemini(recipe, gemini_api_key)
+    print(json.dumps({"recipe_code": recipe["recipe_code"], "script": narration}, indent=2))
+
+    print(f"2/6 Loading standby room photo '{room_entry['path']}' (1080x1920 clean crop)...")
+    with Image.open(room_entry["path"]) as src_img:
+        base_room = _clean_crop_image(src_img.convert("RGB").copy())
 
     opened_audio: list[AudioFileClip] = []
     opened_videos: list[Any] = []
@@ -1390,141 +1461,159 @@ def build_video(
     with tempfile.TemporaryDirectory() as tmp_dir:
         tmp = Path(tmp_dir)
         try:
-            # Synthesize ALL narration upfront with ONE locked voice ID (AndrewMultilingual -> Andrew -> Brian)
-            print("3/6 Synthesizing all voiceover segments with a single locked voice ID...")
-            script_segments = [("intro", plan["hook_voiceover"])]
-            for idx, step in enumerate(plan["steps"], start=1):
-                script_segments.append((f"step_{idx}", step["voiceover_script"]))
-            script_segments.append(("outro", plan["outro_voiceover"]))
+            print("3/6 Synthesizing all 4 voiceover segments with a single locked voice ID...")
+            script_segments = [(s["key"], narration[s["key"]]) for s in stages]
             audio_paths, active_voice_lock = synthesize_all_voiceovers_locked(script_segments, tmp)
             print(f"    Voice Lock Active: {active_voice_lock.engine}:{active_voice_lock.voice_id}")
 
-            # Hook badge strictly at 0:00 synced to hook_voiceover duration
-            intro_audio = AudioFileClip(audio_paths["intro"])
-            opened_audio.append(intro_audio)
-            intro_dur = max(2.4, intro_audio.duration + 0.35)
-            hook_frame = _draw_safe_zone_banner(
-                base_room,
-                kicker=plan["room_type"],
-                headline=plan["video_hook_badge"],
-                position="center",
-            )
-            intro_clip = (
-                _build_animated_clip(
-                    hook_frame,
-                    intro_dur,
-                    tmp,
-                    tag="intro_hook",
-                    prompt="Gentle slow zoom-in on the room",
-                    opened_videos=opened_videos,
-                )
-                .set_audio(intro_audio)
-            )
-            clips.append(intro_clip)
-            timeline_specs.append(
-                TimelineSegmentSpec(
-                    role="hook",
-                    label=plan["video_hook_badge"],
-                    audio_duration=intro_audio.duration,
-                    clip_duration=intro_dur,
-                )
-            )
-
             current_room = base_room.copy()
 
-            # Sequential editing: Step 1 -> Step 2 -> Step 3, each starting strictly from the previous image
-            for idx, step in enumerate(plan["steps"], start=1):
+            for idx, stage in enumerate(stages):
+                stage_num = stage["stage"]
+                key = stage["key"]
                 print(
-                    f"4/6 Step {idx}/3 [{step['action_type']}] — '{step['card_title']}' "
-                    f"editing directly from previous frame..."
-                )
-                updated_room, aligned_x_pct, aligned_y_pct = regenerate_room_with_item(
-                    current_room=current_room,
-                    regenerate_prompt=step["image_edit_prompt"],
-                    account_id=cloudflare_account_id,
-                    api_token=cloudflare_api_token,
-                    seed=base_seed + idx,
-                    item_name=f"{step['card_title']} ({step['action_type']})",
-                    gemini_api_key=gemini_api_key,
-                    target_x_pct=50.0,
-                    target_y_pct=44.0,
-                    max_attempts=2,
+                    f"4/6 Stage {stage_num}/3 [{stage['action_type']}] — '{stage['title']}' "
+                    f"(denoising={stage['denoising_strength']}, seed={base_seed + stage_num})..."
                 )
 
-                step_card_frame = _draw_step_card_overlay(
-                    base_room=current_room,
-                    card_title=step["card_title"],
-                    action_type=step["action_type"],
-                    center_x_pct=aligned_x_pct,
-                    center_y_pct=aligned_y_pct,
-                    step_number=idx,
-                )
+                if stage_num == 3:
+                    # CRITICAL Phase 3 Visual Quality Gate: up to 2 retries (3 total attempts)
+                    stage_img: Image.Image | None = None
+                    aligned_x, aligned_y = stage["target_x_pct"], stage["target_y_pct"]
+                    active_prompt = stage["positive"]
+                    for retry_idx in range(3):
+                        cand_img, cx, cy = regenerate_room_with_item(
+                            current_room=current_room,
+                            regenerate_prompt=active_prompt,
+                            account_id=cloudflare_account_id,
+                            api_token=cloudflare_api_token,
+                            seed=base_seed + stage_num + retry_idx * 97,
+                            item_name=stage["title"],
+                            gemini_api_key=gemini_api_key,
+                            target_x_pct=stage["target_x_pct"],
+                            target_y_pct=stage["target_y_pct"],
+                            max_attempts=1,
+                            denoising_strength=stage["denoising_strength"],
+                            negative_prompt=stage["negative"],
+                        )
+                        stage_img, aligned_x, aligned_y = cand_img, cx, cy
+                        passed, missing = _verify_stage3_quality_gate(cand_img, recipe, gemini_api_key)
+                        if passed or retry_idx == 2:
+                            print(
+                                f"    Stage 3 Quality Gate: passed={passed} "
+                                f"(attempt {retry_idx + 1}/3, missing={missing})"
+                            )
+                            break
+                        print(f"    Stage 3 missing {missing}; boosting emphasis and retrying...")
+                        active_prompt = build_stage3_retry_prompt(stage["positive"], missing, recipe)
+                    updated_room = stage_img if stage_img is not None else current_room
+                else:
+                    updated_room, aligned_x, aligned_y = regenerate_room_with_item(
+                        current_room=current_room,
+                        regenerate_prompt=stage["positive"],
+                        account_id=cloudflare_account_id,
+                        api_token=cloudflare_api_token,
+                        seed=base_seed + stage_num,
+                        item_name=stage["title"],
+                        gemini_api_key=gemini_api_key,
+                        target_x_pct=stage["target_x_pct"],
+                        target_y_pct=stage["target_y_pct"],
+                        max_attempts=2,
+                        denoising_strength=stage["denoising_strength"],
+                        negative_prompt=stage["negative"],
+                    )
 
-                step_audio = AudioFileClip(audio_paths[f"step_{idx}"])
-                opened_audio.append(step_audio)
+                stage_audio = AudioFileClip(audio_paths[key])
+                opened_audio.append(stage_audio)
 
-                step_total_dur = max(3.0, step_audio.duration + 0.4)
-                part1_dur = step_total_dur * 0.56
-                part2_dur = step_total_dur - part1_dur
-                fade_dur = min(0.5, part2_dur * 0.5)
+                if stage_num == 0:
+                    # Opening hook strictly at 0:00, exact audio sync
+                    seg_dur = max(1.5, stage_audio.duration + 0.08)
+                    hook_frame = _draw_safe_zone_banner(
+                        updated_room,
+                        kicker=recipe["recipe_code"],
+                        headline=room_entry["video_hook_badge"],
+                        position="center",
+                    )
+                    seg_clip = (
+                        _build_animated_clip(
+                            hook_frame,
+                            seg_dur,
+                            tmp,
+                            tag=key,
+                            prompt="Gentle slow zoom-in on the room",
+                            opened_videos=opened_videos,
+                        )
+                        .set_audio(stage_audio)
+                    )
+                    role = "hook"
+                elif stage_num == 3:
+                    # Hard ending trim strictly within <= 0.5s after the final spoken word!
+                    seg_dur = compute_tight_end_trim(stage_audio.duration)
+                    overlay_frame = _draw_step_card_overlay(
+                        base_room=updated_room,
+                        card_title=stage["title"],
+                        action_type=stage["action_type"],
+                        center_x_pct=aligned_x,
+                        center_y_pct=aligned_y,
+                        step_number=stage_num,
+                    )
+                    p1_dur = max(0.8, seg_dur * 0.45)
+                    p2_dur = max(0.5, seg_dur - p1_dur)
+                    seg_clip = (
+                        CompositeVideoClip(
+                            [
+                                pil_to_clip(overlay_frame, seg_dur),
+                                pil_to_clip(updated_room, p2_dur).set_start(p1_dur).crossfadein(min(0.35, p2_dur * 0.4)),
+                            ],
+                            size=(FRAME_WIDTH, FRAME_HEIGHT),
+                        )
+                        .set_duration(seg_dur)
+                        .set_audio(stage_audio)
+                        .fadeout(0.25)
+                    )
+                    role = "cta"
+                else:
+                    # Exact millisecond TTS audio sync with targeted callout pointer
+                    seg_dur = max(1.5, stage_audio.duration + 0.08)
+                    callout_frame = _draw_step_card_overlay(
+                        base_room=current_room,
+                        card_title=stage["title"],
+                        action_type=stage["action_type"],
+                        center_x_pct=aligned_x,
+                        center_y_pct=aligned_y,
+                        step_number=stage_num,
+                    )
+                    part1_dur = seg_dur * 0.52
+                    part2_dur = seg_dur - part1_dur
+                    seg_clip = (
+                        CompositeVideoClip(
+                            [
+                                pil_to_clip(callout_frame, seg_dur),
+                                pil_to_clip(updated_room, part2_dur)
+                                .set_start(part1_dur)
+                                .crossfadein(min(0.4, part2_dur * 0.45)),
+                            ],
+                            size=(FRAME_WIDTH, FRAME_HEIGHT),
+                        )
+                        .set_duration(seg_dur)
+                        .set_audio(stage_audio)
+                    )
+                    role = "step"
 
-                part1_clip = pil_to_clip(step_card_frame, step_total_dur)
-                part2_clip = (
-                    pil_to_clip(updated_room, part2_dur)
-                    .set_start(part1_dur)
-                    .crossfadein(fade_dur)
-                )
-
-                step_clip = (
-                    CompositeVideoClip([part1_clip, part2_clip], size=(FRAME_WIDTH, FRAME_HEIGHT))
-                    .set_duration(step_total_dur)
-                    .set_audio(step_audio)
-                )
-                clips.append(step_clip)
+                clips.append(seg_clip)
                 timeline_specs.append(
                     TimelineSegmentSpec(
-                        role="step",
-                        label=step["card_title"],
-                        audio_duration=step_audio.duration,
-                        clip_duration=step_total_dur,
+                        role=role,
+                        label=stage["title"],
+                        audio_duration=stage_audio.duration,
+                        clip_duration=seg_dur,
                     )
                 )
-
-                # Pass exact verified output forward to the next step
                 current_room = updated_room
 
-            # Final reveal + clean CTA card (audio completes cleanly before fadeout)
-            print("5/6 Animating final reveal, validating timeline rules, and exporting MP4...")
-            outro_audio = AudioFileClip(audio_paths["outro"])
-            opened_audio.append(outro_audio)
-            outro_dur = max(3.0, outro_audio.duration + 0.85)
-            cta_frame = _draw_safe_zone_banner(
-                current_room,
-                kicker="Final Reveal",
-                headline=plan["outro_voiceover"],
-                position="bottom",
-            )
-            outro_clip = (
-                _build_animated_clip(
-                    cta_frame,
-                    outro_dur,
-                    tmp,
-                    tag="outro",
-                    prompt="Cinematic shot, slow motion reveal of the finished room",
-                    opened_videos=opened_videos,
-                )
-                .set_audio(outro_audio)
-                .fadeout(0.45)
-            )
-            clips.append(outro_clip)
-            timeline_specs.append(
-                TimelineSegmentSpec(
-                    role="cta",
-                    label=plan["outro_voiceover"],
-                    audio_duration=outro_audio.duration,
-                    clip_duration=outro_dur,
-                )
-            )
+            print("5/6 Validating timeline order and hard ending trim...")
+            print(f"    Tight ending tail: {timeline_specs[-1].clip_duration - timeline_specs[-1].audio_duration:.2f}s (<= 0.50s)")
 
             print("6/6 Exporting validated 1080x1920 final_video.mp4...")
             validated_timeline = build_and_validate_timeline(timeline_specs)

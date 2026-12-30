@@ -30,10 +30,12 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Restore room rotation state
+      - name: Restore room rotation and recipe history
         uses: actions/cache@v4
         with:
-          path: used_rooms.json
+          path: |
+            recipe_history.json
+            used_rooms.json
           key: room-rotation-${{ github.run_id }}
           restore-keys: |
             room-rotation-

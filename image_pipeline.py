@@ -384,8 +384,14 @@ def call_ai_horde_img2img(
     ref_bytes = _encode_reference_jpeg(input_img_path, max_side=max(width, height))
     b64_img = base64.b64encode(ref_bytes).decode("ascii")
 
+    neg_prompt = str(
+        config.get(
+            "negative_prompt",
+            "blurry, distorted, low quality, cartoon, anime, changed background",
+        )
+    ).strip()
     payload = {
-        "prompt": f"{prompt} ### blurry, distorted, low quality, cartoon, anime, changed background",
+        "prompt": f"{prompt} ### {neg_prompt}",
         "params": {
             "denoising_strength": strength,
             "sampler_name": "k_euler",
@@ -889,6 +895,8 @@ def generate_image(
     routes: list[ImageRoute] | None = None,
     enforce_lock_phrase: bool = True,
     seed: int | None = None,
+    denoising_strength: float | None = None,
+    negative_prompt: str | None = None,
 ) -> dict[str, Any]:
     """Run redundant Image-to-Image generation across configured routes in priority order."""
     if not os.path.exists(input_img_path):
@@ -911,7 +919,16 @@ def generate_image(
             errors.append(f"{route.name}: skipped (quota exhausted earlier in run)")
             continue
         total_attempts = 1 + max(0, route.max_retries)
-        cfg = {**route.config, **({"seed": int(seed)} if seed is not None else {})}
+        cfg = {
+            **route.config,
+            **({"seed": int(seed)} if seed is not None else {}),
+            **(
+                {"denoising_strength": max(0.2, min(0.85, float(denoising_strength)))}
+                if denoising_strength is not None
+                else {}
+            ),
+            **({"negative_prompt": str(negative_prompt).strip()} if negative_prompt else {}),
+        }
         for attempt in range(1, total_attempts + 1):
             try:
                 print(

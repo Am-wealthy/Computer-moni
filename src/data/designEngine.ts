@@ -1,0 +1,434 @@
+import { ROOM_LIBRARY, type RoomLibraryItem } from './roomLibrary';
+
+export interface DesignPoolOption {
+  code: string;
+  name: string;
+  detail: string;
+}
+
+export interface DrawnRecipe {
+  recipeCode: string;
+  imageId: number;
+  room: RoomLibraryItem;
+  poolA: DesignPoolOption;
+  poolB: DesignPoolOption;
+  poolC: DesignPoolOption;
+  poolD: DesignPoolOption;
+  poolE: DesignPoolOption;
+  seed: number;
+  denoisingStrength: number;
+}
+
+export interface RecipeStagePrompt {
+  stage: number;
+  key: 'stage_0' | 'stage_1' | 'stage_2' | 'stage_3';
+  title: string;
+  actionType: string;
+  positive: string;
+  negative: string;
+  denoisingStrength: number;
+  verifyHint: string;
+}
+
+export interface RecipeScript {
+  stage_0: string;
+  stage_1: string;
+  stage_2: string;
+  stage_3: string;
+}
+
+export const POOL_A_PALETTES: DesignPoolOption[] = [
+  {
+    code: 'P1',
+    name: 'Champagne & Charcoal',
+    detail: 'Smooth matte off-white walls, crisp white and charcoal fabrics, floor-length soft champagne drapes',
+  },
+  {
+    code: 'P2',
+    name: 'Warm Japandi',
+    detail: 'Warm beige limewash walls, oatmeal linen fabrics, sheer ivory curtains',
+  },
+  {
+    code: 'P3',
+    name: 'Emerald & Slate',
+    detail: 'Soft warm grey walls, cream fabrics with deep emerald green throw pillows and blanket, light grey drapes',
+  },
+  {
+    code: 'P4',
+    name: 'Terracotta & Sand',
+    detail: 'Warm cream walls, sand-colored upholstery, burnt terracotta accent pillows and throw, beige curtains',
+  },
+  {
+    code: 'P5',
+    name: 'Sage & Alabaster',
+    detail: 'Crisp white walls, muted sage green textiles, warm alabaster linen drapes',
+  },
+  {
+    code: 'P6',
+    name: 'Navy & Warm Taupe',
+    detail: 'Warm taupe walls, crisp white and deep navy blue fabrics, soft cream curtains',
+  },
+];
+
+export const POOL_B_FURNITURE: DesignPoolOption[] = [
+  {
+    code: 'F1',
+    name: 'Sleek White Minimalist',
+    detail: 'matte white handleless modern furniture with clean lines',
+  },
+  {
+    code: 'F2',
+    name: 'Light Natural Oak',
+    detail: 'Scandinavian-style light oak wood furniture with tapered legs',
+  },
+  {
+    code: 'F3',
+    name: 'Rich Walnut & Brass',
+    detail: 'mid-century dark walnut wood furniture with brushed brass hardware',
+  },
+  {
+    code: 'F4',
+    name: 'Matte Black & Industrial Wood',
+    detail: 'matte black metal frames paired with warm rustic wood tops',
+  },
+  {
+    code: 'F5',
+    name: 'Woven Rattan & Cream',
+    detail: 'modern cream wood furniture with woven rattan cane drawer fronts',
+  },
+];
+
+export const POOL_C_RUGS: DesignPoolOption[] = [
+  {
+    code: 'R1',
+    name: 'Plush Cream Shaggy Rug',
+    detail: 'plush high-pile cream shaggy area rug anchoring the room',
+  },
+  {
+    code: 'R2',
+    name: 'Geometric Jute/Sisal Rug',
+    detail: 'flatwoven geometric neutral jute and sisal area rug',
+  },
+  {
+    code: 'R3',
+    name: 'Vintage Persian Neutral Rug',
+    detail: 'vintage faded Persian-style muted neutral area rug',
+  },
+  {
+    code: 'R4',
+    name: 'Moroccan Berber Wool Rug',
+    detail: 'textured Moroccan Berber wool rug with subtle diamond lines',
+  },
+];
+
+export const POOL_D_WALL_STYLING: DesignPoolOption[] = [
+  {
+    code: 'W1',
+    name: 'Gallery Frame Trio',
+    detail: 'a symmetrical set of 3 matching thin black-framed minimalist abstract art prints mounted neatly on the main wall above the bed or sofa',
+  },
+  {
+    code: 'W2',
+    name: 'Statement Frame & Floating Shelf',
+    detail: 'one large warm-oak framed botanical artwork paired with a sleek floating wooden wall shelf holding small ceramic vases and trailing ivy',
+  },
+  {
+    code: 'W3',
+    name: 'Gold-Framed Duo & Round Mirror',
+    detail: 'two brushed-gold framed modern neutral art pieces flanking a stylish round decorative wall mirror',
+  },
+  {
+    code: 'W4',
+    name: 'Oversized Canvas & Photo Grid',
+    detail: 'a large textured neutral canvas centerpiece accented by a neat grid of small polaroid-style aesthetic photo frames',
+  },
+  {
+    code: 'W5',
+    name: 'Woven Wall Basket & Frame Combo',
+    detail: 'a curated cluster of textured boho-modern woven wall decor pieces alongside two warm wooden picture frames',
+  },
+];
+
+export const POOL_E_LIGHTING_DECOR: DesignPoolOption[] = [
+  {
+    code: 'L1',
+    name: 'Fairy String Lights & Ceramic Lamp',
+    detail: 'warm golden fairy wire string lights draped delicately along the headboard or sofa wall and curtain rod, turned ON and glowing brightly, paired with a glowing ceramic globe lamp and stacked aesthetic books on the side table',
+  },
+  {
+    code: 'L2',
+    name: 'Warm LED Backlight & Gold Dome Lamp',
+    detail: 'soft warm-amber hidden LED strip glow turned ON behind the headboard or main furniture, a brushed brass mushroom dome lamp glowing warmly, and a tall potted indoor fiddle-leaf fig plant',
+  },
+  {
+    code: 'L3',
+    name: 'Curtain Fairy Lights & Hanging Pendant',
+    detail: 'cascading warm white fairy wire lights woven through the sheer window drapes and turned ON, a modern hanging pendant light glowing warmly, and a textured throw blanket draped across the corner',
+  },
+  {
+    code: 'L4',
+    name: 'Wrapped Fairy Lights & Pleated Lamp',
+    detail: 'delicate warm copper-wire fairy lights wrapped around a tall indoor plant and headboard or seating frame and turned ON, paired with a glowing pleated-shade table lamp and scented candle tray',
+  },
+  {
+    code: 'L5',
+    name: 'Gold Wall Sconces & Mirrored Tray',
+    detail: 'modern warm-glowing gold wall sconces mounted beside the wall frames and turned ON, a decorative mirrored tray with lit candles and a small vase on the table, and plush accent cushions',
+  },
+  {
+    code: 'L6',
+    name: 'Statement Pendant & Layered Lamps',
+    detail: 'a statement woven or modern ceiling pendant light casting warm ambient glow, a sleek side-table lamp turned ON, and lush trailing pothos greenery on a corner stand',
+  },
+];
+
+const OPENING_HOOKS: string[] = [
+  'Wait until you see this {room} go from outdated to {palette} luxury.',
+  'One {room}, four fast upgrades, and a completely new {palette} glow.',
+  'Watch us rebuild this {room} into a cozy {palette} retreat step by step.',
+  'Can we turn this {room} into {palette} magazine perfection in four moves?',
+  'Stop scrolling—this {room} is about to get the ultimate {palette} makeover.',
+  "You won't believe it's the same {room} once the {lights} turn on.",
+];
+
+const BASE_NEGATIVE_TAIL =
+  'watermark, text overlay, logo, unlit dark lamps, floating crooked frames, distorted furniture, warped walls, blurry, low quality';
+
+export const TOTAL_UNIQUE_RECIPES =
+  ROOM_LIBRARY.length *
+  POOL_A_PALETTES.length *
+  POOL_B_FURNITURE.length *
+  POOL_C_RUGS.length *
+  POOL_D_WALL_STYLING.length *
+  POOL_E_LIGHTING_DECOR.length;
+
+const RECIPE_HISTORY_STORAGE_KEY = 'framestage_recipe_history_v1';
+
+interface RecipeHistoryState {
+  usedCodes: string[];
+  remainingImageIds: number[];
+  lastImageId: number | null;
+}
+
+function readHistory(): RecipeHistoryState {
+  try {
+    const raw = localStorage.getItem(RECIPE_HISTORY_STORAGE_KEY);
+    if (!raw) return { usedCodes: [], remainingImageIds: [], lastImageId: null };
+    const parsed = JSON.parse(raw) as Partial<RecipeHistoryState>;
+    return {
+      usedCodes: Array.isArray(parsed.usedCodes) ? parsed.usedCodes.filter((c) => typeof c === 'string') : [],
+      remainingImageIds: Array.isArray(parsed.remainingImageIds)
+        ? parsed.remainingImageIds.filter((n) => typeof n === 'number')
+        : [],
+      lastImageId: typeof parsed.lastImageId === 'number' ? parsed.lastImageId : null,
+    };
+  } catch {
+    return { usedCodes: [], remainingImageIds: [], lastImageId: null };
+  }
+}
+
+function saveHistory(state: RecipeHistoryState): void {
+  try {
+    localStorage.setItem(RECIPE_HISTORY_STORAGE_KEY, JSON.stringify(state));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function getUsedRecipeCount(): number {
+  return readHistory().usedCodes.length;
+}
+
+export function formatRecipeCode(
+  imageId: number,
+  p: string,
+  f: string,
+  r: string,
+  w: string,
+  l: string,
+): string {
+  return `IMG${String(imageId).padStart(2, '0')}-${p}-${f}-${r}-${w}-${l}`;
+}
+
+function pickRandom<T>(items: T[]): T {
+  return items[Math.floor(Math.random() * items.length)];
+}
+
+export function drawUniqueRecipe(preferredRoomId?: string | null): DrawnRecipe {
+  const history = readHistory();
+  const usedSet = new Set(history.usedCodes);
+  const indexedRooms = ROOM_LIBRARY.map((room, idx) => ({ room, imageId: idx + 1 }));
+  const byId = new Map(indexedRooms.map((entry) => [entry.imageId, entry.room]));
+  const byRoomId = new Map(indexedRooms.map((entry) => [entry.room.id, entry.imageId]));
+
+  let remaining = history.remainingImageIds.filter((id) => byId.has(id));
+  let imageId: number;
+
+  if (preferredRoomId && byRoomId.has(preferredRoomId)) {
+    imageId = byRoomId.get(preferredRoomId)!;
+    remaining = remaining.filter((id) => id !== imageId);
+  } else {
+    if (remaining.length === 0) {
+      remaining = indexedRooms.map((r) => r.imageId);
+      for (let i = remaining.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [remaining[i], remaining[j]] = [remaining[j], remaining[i]];
+      }
+      if (remaining.length > 1 && remaining[0] === history.lastImageId) {
+        const swap = 1 + Math.floor(Math.random() * (remaining.length - 1));
+        [remaining[0], remaining[swap]] = [remaining[swap], remaining[0]];
+      }
+    }
+    imageId = remaining.shift()!;
+  }
+
+  const room = byId.get(imageId)!;
+  let chosen:
+    | {
+        code: string;
+        pa: DesignPoolOption;
+        pb: DesignPoolOption;
+        pc: DesignPoolOption;
+        pd: DesignPoolOption;
+        pe: DesignPoolOption;
+      }
+    | null = null;
+
+  for (let i = 0; i < 500; i++) {
+    const pa = pickRandom(POOL_A_PALETTES);
+    const pb = pickRandom(POOL_B_FURNITURE);
+    const pc = pickRandom(POOL_C_RUGS);
+    const pd = pickRandom(POOL_D_WALL_STYLING);
+    const pe = pickRandom(POOL_E_LIGHTING_DECOR);
+    const code = formatRecipeCode(imageId, pa.code, pb.code, pc.code, pd.code, pe.code);
+    if (!usedSet.has(code)) {
+      chosen = { code, pa, pb, pc, pd, pe };
+      break;
+    }
+  }
+
+  if (!chosen) {
+    outer: for (const pa of POOL_A_PALETTES) {
+      for (const pb of POOL_B_FURNITURE) {
+        for (const pc of POOL_C_RUGS) {
+          for (const pd of POOL_D_WALL_STYLING) {
+            for (const pe of POOL_E_LIGHTING_DECOR) {
+              const code = formatRecipeCode(imageId, pa.code, pb.code, pc.code, pd.code, pe.code);
+              if (!usedSet.has(code)) {
+                chosen = { code, pa, pb, pc, pd, pe };
+                break outer;
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  if (!chosen) {
+    const pa = pickRandom(POOL_A_PALETTES);
+    const pb = pickRandom(POOL_B_FURNITURE);
+    const pc = pickRandom(POOL_C_RUGS);
+    const pd = pickRandom(POOL_D_WALL_STYLING);
+    const pe = pickRandom(POOL_E_LIGHTING_DECOR);
+    chosen = {
+      code: formatRecipeCode(imageId, pa.code, pb.code, pc.code, pd.code, pe.code),
+      pa,
+      pb,
+      pc,
+      pd,
+      pe,
+    };
+  }
+
+  const seed = 1 + Math.floor(Math.random() * 2_147_482_999);
+  const denoisingStrength = Number((0.45 + Math.random() * 0.15).toFixed(2));
+
+  saveHistory({
+    usedCodes: usedSet.has(chosen.code) ? history.usedCodes : [...history.usedCodes, chosen.code],
+    remainingImageIds: remaining,
+    lastImageId: imageId,
+  });
+
+  return {
+    recipeCode: chosen.code,
+    imageId,
+    room,
+    poolA: chosen.pa,
+    poolB: chosen.pb,
+    poolC: chosen.pc,
+    poolD: chosen.pd,
+    poolE: chosen.pe,
+    seed,
+    denoisingStrength,
+  };
+}
+
+export function buildStagePrompts(recipe: DrawnRecipe): RecipeStagePrompt[] {
+  const { room, poolA: pa, poolB: pb, poolC: pc, poolD: pd, poolE: pe, denoisingStrength: strength } = recipe;
+  const neg = `${room.issuesToFix}, ${BASE_NEGATIVE_TAIL}`;
+
+  return [
+    {
+      stage: 0,
+      key: 'stage_0',
+      title: 'Clean Slate',
+      actionType: 'Cleanup & Prep',
+      positive:
+        "Keep 100% of the room's exact structure, camera angle, windows, doors, ceiling, and flooring completely unchanged. Seamlessly remove all watermarks, logos, loose clutter, cords, and mess while preserving natural realistic lighting and textures.",
+      negative: neg,
+      denoisingStrength: Number(Math.max(0.45, Math.min(0.5, strength)).toFixed(2)),
+      verifyHint: 'watermarks and loose clutter removed cleanly',
+    },
+    {
+      stage: 1,
+      key: 'stage_1',
+      title: pa.name,
+      actionType: 'Walls, Curtains & Fabrics',
+      positive: `Keep all previous stage cleanup plus the exact room architecture, window placement, doors, ceiling layout, flooring, and camera angle completely unchanged. Completely replace the original loud wall colors, wallpaper, curtains, and main bedding or upholstery with: ${pa.detail}. Maintain realistic fabric folds and soft shadows.`,
+      negative: neg,
+      denoisingStrength: strength,
+      verifyHint: `walls, curtains, and main fabrics transformed to ${pa.name}`,
+    },
+    {
+      stage: 2,
+      key: 'stage_2',
+      title: pb.name,
+      actionType: 'Furniture Upgrade',
+      positive: `Keep all previous stage transformations (${pa.name} walls, drapes, and fabrics) plus the exact room architecture and camera angle completely unchanged. Replace the dated nightstands, side tables, coffee table, or media console with: ${pb.detail}. Keep the bed or sofa structure and curtains completely unwarped with realistic shadows.`,
+      negative: neg,
+      denoisingStrength: strength,
+      verifyHint: `upgraded ${pb.name} furniture piece cleanly rendered`,
+    },
+    {
+      stage: 3,
+      key: 'stage_3',
+      title: 'Frames, Lights & Rug',
+      actionType: 'Decor & Glowing Lights',
+      positive: `Keep all previous stage transformations (${pa.name} walls/drapes/fabrics and ${pb.name} furniture) plus the exact room architecture and camera angle completely unchanged. Add ALL THREE visible layers clearly together: (1) FLOOR RUG: ${pc.detail}; (2) WALL FRAMES & STYLING: ${pd.detail}; (3) GLOWING FANCY LIGHTS & COZY DECOR: ${pe.detail}. Turn ON every lamp, sconce, pendant, and fairy wire light with warm golden glowing light sources casting cozy realistic evening ambiance and soft shadows across the room.`,
+      negative: neg,
+      denoisingStrength: Number(Math.min(0.6, Math.max(0.5, strength + 0.04)).toFixed(2)),
+      verifyHint: `floor rug (${pc.name}), wall frames (${pd.name}), and glowing lights (${pe.name})`,
+    },
+  ];
+}
+
+export function buildFallbackRecipeScript(recipe: DrawnRecipe): RecipeScript {
+  const roomName = recipe.room.roomType.toLowerCase();
+  const pa = recipe.poolA.name;
+  const pb = recipe.poolB.name;
+  const pc = recipe.poolC.name;
+  const pd = recipe.poolD.name;
+  const pe = recipe.poolE.name;
+  const hook = pickRandom(OPENING_HOOKS)
+    .replace('{room}', roomName)
+    .replace('{palette}', pa.toLowerCase())
+    .replace('{lights}', pe.toLowerCase());
+
+  return {
+    stage_0: hook,
+    stage_1: `First, we swap the walls, drapes, and main fabrics into a cohesive ${pa} palette.`,
+    stage_2: `Next, we upgrade the dated pieces to ${pb} furniture for clean designer balance.`,
+    stage_3: `Finally, we add the ${pc}, mount the ${pd}, and light up the ${pe}. Subscribe for the next makeover!`,
+  };
+}

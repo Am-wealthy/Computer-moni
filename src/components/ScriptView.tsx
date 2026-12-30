@@ -14,6 +14,16 @@ import {
   type RoomColorPalette,
   type RoomLibraryItem,
 } from '../data/roomLibrary';
+import {
+  TOTAL_UNIQUE_RECIPES,
+  buildFallbackRecipeScript,
+  buildStagePrompts,
+  drawUniqueRecipe,
+  getUsedRecipeCount,
+  type DrawnRecipe,
+  type RecipeScript,
+  type RecipeStagePrompt,
+} from '../data/designEngine';
 
 interface ScriptViewProps {
   project: RoomProject;
@@ -51,6 +61,64 @@ export function ScriptView({ project, onUpdateSceneById }: ScriptViewProps) {
   const [planError, setPlanError] = useState<string | null>(null);
   const [planCopied, setPlanCopied] = useState(false);
   const [makeoverPlan, setMakeoverPlan] = useState<MakeoverPlan | null>(null);
+  const [activeRecipe, setActiveRecipe] = useState<{
+    recipe: DrawnRecipe;
+    stages: RecipeStagePrompt[];
+    script: RecipeScript;
+  } | null>(null);
+  const [usedRecipeCount, setUsedRecipeCount] = useState<number>(() => getUsedRecipeCount());
+  const [recipeCopied, setRecipeCopied] = useState(false);
+
+  function handleSpinUniqueRecipe() {
+    setPlanError(null);
+    const recipe = drawUniqueRecipe(selectedLibraryId === 'auto' ? null : selectedLibraryId);
+    const stages = buildStagePrompts(recipe);
+    const script = buildFallbackRecipeScript(recipe);
+    setActiveRecipe({ recipe, stages, script });
+    setUsedRecipeCount(getUsedRecipeCount());
+  }
+
+  function buildRecipeExportPayload() {
+    if (!activeRecipe) return null;
+    const { recipe, stages, script } = activeRecipe;
+    return {
+      recipe_code: recipe.recipeCode,
+      image_id: recipe.imageId,
+      room_type: recipe.room.roomType,
+      seed: recipe.seed,
+      denoising_strength: recipe.denoisingStrength,
+      pools: {
+        A_palette_walls: recipe.poolA,
+        B_furniture: recipe.poolB,
+        C_rug: recipe.poolC,
+        D_wall_styling: recipe.poolD,
+        E_lighting_decor: recipe.poolE,
+      },
+      stages,
+      narration: script,
+    };
+  }
+
+  async function handleCopyRecipeJson() {
+    const payload = buildRecipeExportPayload();
+    if (!payload) return;
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(payload, null, 2));
+      setRecipeCopied(true);
+      setTimeout(() => setRecipeCopied(false), 1800);
+    } catch {
+      setPlanError('Could not copy recipe JSON automatically. Use Download .json instead.');
+    }
+  }
+
+  function handleDownloadRecipeJson() {
+    const payload = buildRecipeExportPayload();
+    if (!payload) return;
+    triggerBlobDownload(
+      new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' }),
+      `${payload.recipe_code.toLowerCase()}.json`,
+    );
+  }
 
   async function handleGenerateMakeoverPlan() {
     setPlanError(null);
@@ -265,10 +333,16 @@ export function ScriptView({ project, onUpdateSceneById }: ScriptViewProps) {
                 id="makeover-director-heading"
                 className="font-display text-lg font-semibold text-[var(--color-ink)]"
               >
-                3-Step Makeover Director
+                Makeover Design Engine
               </h2>
               <p className="text-xs text-[var(--color-ink-muted)] mt-1">
-                Rotates through your 10 real room photos with fresh color-matching palettes so no two videos look alike.
+                <span>
+                  {TOTAL_UNIQUE_RECIPES.toLocaleString()} unique room recipes across 10 real photos and 5 design pools.
+                </span>
+                <span className="mx-1.5" aria-hidden="true">·</span>
+                <span className="font-mono text-[var(--color-accent)] tabular-nums">
+                  {usedRecipeCount.toLocaleString()} / {TOTAL_UNIQUE_RECIPES.toLocaleString()} used
+                </span>
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2.5 shrink-0">
@@ -283,6 +357,14 @@ export function ScriptView({ project, onUpdateSceneById }: ScriptViewProps) {
               >
                 <Shuffle className="w-3.5 h-3.5" aria-hidden="true" />
                 Auto-Rotate Unused
+              </button>
+              <button
+                type="button"
+                onClick={handleSpinUniqueRecipe}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md border border-[var(--color-accent)] text-[var(--color-accent)] hover:bg-[var(--color-accent)]/10 text-xs font-semibold transition-colors"
+              >
+                <Shuffle className="w-3.5 h-3.5" aria-hidden="true" />
+                Spin Unique Recipe
               </button>
               <button
                 type="button"
@@ -352,6 +434,110 @@ export function ScriptView({ project, onUpdateSceneById }: ScriptViewProps) {
               className="p-3 rounded-md bg-red-950/50 border border-red-400/40 text-xs text-red-100"
             >
               {planError}
+            </div>
+          )}
+
+          {activeRecipe && (
+            <div className="space-y-4 pt-4 border-t border-[var(--color-hairline)]">
+              <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                <div className="flex items-start gap-3">
+                  <img
+                    src={activeRecipe.recipe.room.imageUrl}
+                    alt={activeRecipe.recipe.room.roomType}
+                    className="h-14 w-20 rounded object-cover shrink-0 border border-[var(--color-hairline-strong)]"
+                  />
+                  <div className="space-y-1">
+                    <p className="font-mono text-xs font-semibold tracking-wider text-[var(--color-accent)]">
+                      {activeRecipe.recipe.recipeCode}
+                    </p>
+                    <h3 className="font-display text-base font-semibold text-[var(--color-ink)]">
+                      {activeRecipe.recipe.room.roomType}
+                    </h3>
+                    <p className="font-mono text-[11px] text-[var(--color-ink-muted)] tabular-nums">
+                      Seed: {activeRecipe.recipe.seed} · Denoising: {activeRecipe.recipe.denoisingStrength} · End trim: ≤ 0.45s
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleCopyRecipeJson}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-[var(--color-hairline-strong)] text-xs font-medium text-[var(--color-ink)] hover:border-[var(--color-accent)] transition-colors"
+                  >
+                    {recipeCopied ? (
+                      <Check className="w-3.5 h-3.5 text-[var(--color-accent)]" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
+                    {recipeCopied ? 'Copied' : 'Copy Recipe JSON'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDownloadRecipeJson}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-[var(--color-hairline-strong)] text-xs font-medium text-[var(--color-ink)] hover:border-[var(--color-accent)] transition-colors"
+                  >
+                    <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                    Download .json
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 md:grid-cols-5 gap-2.5">
+                {[
+                  { label: 'Pool A · Palette', opt: activeRecipe.recipe.poolA },
+                  { label: 'Pool B · Furniture', opt: activeRecipe.recipe.poolB },
+                  { label: 'Pool C · Rug', opt: activeRecipe.recipe.poolC },
+                  { label: 'Pool D · Walls', opt: activeRecipe.recipe.poolD },
+                  { label: 'Pool E · Lights', opt: activeRecipe.recipe.poolE },
+                ].map(({ label, opt }) => (
+                  <div
+                    key={opt.code}
+                    className="rounded-md border border-[var(--color-hairline)] p-2.5 space-y-1"
+                  >
+                    <p className="font-mono text-[10px] uppercase tracking-wide text-[var(--color-accent)]">
+                      {label} ({opt.code})
+                    </p>
+                    <p className="text-xs font-medium text-[var(--color-ink)] leading-snug">
+                      {opt.name}
+                    </p>
+                  </div>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {activeRecipe.stages.map((st) => (
+                  <article
+                    key={st.key}
+                    className="rounded-md border border-[var(--color-hairline)] p-3.5 space-y-2"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <p className="font-mono text-[11px] text-[var(--color-accent)]">
+                          Stage {st.stage}/3 · {st.actionType}
+                        </p>
+                        <h4 className="font-display text-sm font-semibold text-[var(--color-ink)] mt-0.5">
+                          {st.title}
+                        </h4>
+                      </div>
+                      <span className="font-mono text-[11px] text-[var(--color-ink-subtle)] shrink-0 tabular-nums">
+                        d={st.denoisingStrength}
+                      </span>
+                    </div>
+                    <p className="text-xs text-[var(--color-ink)] leading-relaxed">
+                      <span className="font-semibold text-[var(--color-accent)]">Voiceover: </span>
+                      {activeRecipe.script[st.key]}
+                    </p>
+                    <p className="text-[11px] text-[var(--color-ink-muted)] leading-relaxed">
+                      <span className="font-mono text-[var(--color-ink)]">Positive: </span>
+                      {st.positive}
+                    </p>
+                    <p className="text-[11px] text-[var(--color-ink-subtle)] leading-relaxed">
+                      <span className="font-mono text-[var(--color-ink-muted)]">Negative: </span>
+                      {st.negative}
+                    </p>
+                  </article>
+                ))}
+              </div>
             </div>
           )}
 
