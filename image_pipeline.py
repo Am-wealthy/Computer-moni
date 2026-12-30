@@ -305,9 +305,16 @@ def _run_ai_horde_job(
             return _save_image_bytes(base64.b64decode(img_ref), output_path)
         elapsed = time.time() - started
         wait_hint = data.get("wait_time")
+        queue_pos = data.get("queue_position")
+        if int(elapsed) % 15 < 3:
+            print(
+                f"[ai_horde] Job {job_id[:8]} pending "
+                f"(elapsed={elapsed:.0f}s, queue={queue_pos}, wait_time={wait_hint}s, "
+                f"waiting={data.get('waiting')}, processing={data.get('processing')})"
+            )
         if (
             max_wait_hint_sec is not None
-            and elapsed >= 12
+            and elapsed >= 9
             and isinstance(wait_hint, (int, float))
             and wait_hint > max_wait_hint_sec
             and int(data.get("processing", 0) or 0) == 0
@@ -330,21 +337,21 @@ AI_HORDE_PHOTOREAL_MODELS = [
 def _run_ai_horde_with_model_fallback(
     payload: dict[str, Any],
     output_path: str,
-    timeout_sec: int = 150,
+    timeout_sec: int = 240,
 ) -> str:
     filtered_payload = {**payload, "models": AI_HORDE_PHOTOREAL_MODELS}
-    preferred_budget = max(45, min(65, timeout_sec // 2))
+    preferred_budget = max(35, min(60, timeout_sec // 4))
     started = time.time()
     try:
         return _run_ai_horde_job(
             filtered_payload,
             output_path,
             timeout_sec=preferred_budget,
-            max_wait_hint_sec=preferred_budget + 25,
+            max_wait_hint_sec=preferred_budget + 10,
         )
     except Exception as exc:
         elapsed = time.time() - started
-        remaining = max(35, int(timeout_sec - elapsed))
+        remaining = max(60, int(timeout_sec - elapsed))
         print(
             f"[ai_horde] Preferred photorealistic models failed/slow ({exc}); "
             f"retrying across all workers ({remaining}s budget)..."
@@ -361,7 +368,7 @@ def call_ai_horde_img2img(
     width, height = _horde_safe_dims(int(config.get("width", 576)), int(config.get("height", 1024)))
     strength = float(config.get("denoising_strength", DEFAULT_DENOISING_STRENGTH))
     seed = str(int(config.get("seed", DEFAULT_SEED)))
-    steps = int(config.get("steps", 16))
+    steps = int(config.get("steps", 12))
 
     ref_bytes = _encode_reference_jpeg(input_img_path, max_side=max(width, height))
     b64_img = base64.b64encode(ref_bytes).decode("ascii")
@@ -370,7 +377,7 @@ def call_ai_horde_img2img(
         "prompt": f"{prompt} ### blurry, distorted, low quality, cartoon, anime, changed background",
         "params": {
             "denoising_strength": strength,
-            "sampler_name": "k_dpmpp_2m",
+            "sampler_name": "k_euler_a",
             "steps": steps,
             "cfg_scale": 7.0,
             "width": width,
@@ -379,13 +386,15 @@ def call_ai_horde_img2img(
         },
         "source_image": b64_img,
         "source_processing": "img2img",
+        "trusted_workers": False,
+        "slow_workers": False,
         "nsfw": False,
         "r2": True,
     }
     return _run_ai_horde_with_model_fallback(
         payload,
         output_path,
-        timeout_sec=int(config.get("timeout_sec", 150)),
+        timeout_sec=int(config.get("timeout_sec", 240)),
     )
 
 
@@ -396,25 +405,27 @@ def call_ai_horde_txt2img(
 ) -> str:
     width, height = _horde_safe_dims(int(config.get("width", 576)), int(config.get("height", 1024)))
     seed = str(int(config.get("seed", DEFAULT_SEED)))
-    steps = int(config.get("steps", 14))
+    steps = int(config.get("steps", 12))
 
     payload = {
         "prompt": f"{prompt} ### blurry, distorted, text, watermark, cartoon, anime, low quality",
         "params": {
-            "sampler_name": "k_dpmpp_2m",
+            "sampler_name": "k_euler_a",
             "steps": steps,
             "cfg_scale": 7.0,
             "width": width,
             "height": height,
             "seed": seed,
         },
+        "trusted_workers": False,
+        "slow_workers": False,
         "nsfw": False,
         "r2": True,
     }
     return _run_ai_horde_with_model_fallback(
         payload,
         output_path,
-        timeout_sec=int(config.get("timeout_sec", 150)),
+        timeout_sec=int(config.get("timeout_sec", 240)),
     )
 
 
@@ -808,6 +819,7 @@ DEFAULT_ROUTES: list[ImageRoute] = [
                 "black-forest-labs/FLUX.1-Kontext-Dev",
                 "Qwen/Qwen-Image-Edit",
                 "akhaliq/Qwen-Image-Edit-2509",
+                "fffiloni/stable-diffusion-img2img",
             ],
             "denoising_strength": DEFAULT_DENOISING_STRENGTH,
             "seed": DEFAULT_SEED,
@@ -843,8 +855,8 @@ DEFAULT_ROUTES: list[ImageRoute] = [
             "seed": DEFAULT_SEED,
             "width": 576,
             "height": 1024,
-            "steps": 14,
-            "timeout_sec": 150,
+            "steps": 12,
+            "timeout_sec": 240,
         },
     ),
 ]
@@ -1193,7 +1205,7 @@ DEFAULT_TXT2IMG_ROUTES: list[TextToImageRoute] = [
         name="ai_horde",
         handler=call_ai_horde_txt2img,
         max_retries=0,
-        config={"steps": 14, "timeout_sec": 150},
+        config={"steps": 12, "timeout_sec": 240},
     ),
 ]
 
