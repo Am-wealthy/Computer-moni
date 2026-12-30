@@ -763,8 +763,11 @@ def regenerate_room_with_item(
                 seed=seed + (attempt - 1) * 37,
             )
             if report["status"] != "success":
+                print("    === Image-to-Image Route Summary ===")
+                for err_line in report["errors"]:
+                    print(f"    - {err_line}")
                 raise RuntimeError(
-                    f"All image-to-image routes failed: {'; '.join(report['errors'])}"
+                    "All image-to-image routes failed:\n" + "\n".join(f"  - {e}" for e in report["errors"])
                 )
             print(f"    Edited frame (attempt {attempt}/{max_attempts}) via route: {report['route_used']}")
             with Image.open(report["image_saved_to"]) as edited:

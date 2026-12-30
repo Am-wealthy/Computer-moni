@@ -315,15 +315,15 @@ def _run_ai_horde_job(
         if int(elapsed) % 15 < 3:
             print(f"[ai_horde] Job {job_id[:8]} pending (elapsed={elapsed:.0f}s, {last_status})")
         if (
-            max_wait_hint_sec is not None
-            and elapsed >= 9
+            elapsed >= 12
             and isinstance(wait_hint, (int, float))
-            and wait_hint > max_wait_hint_sec
             and int(data.get("processing", 0) or 0) == 0
         ):
-            raise TimeoutError(
-                f"AI Horde queue wait_time ({wait_hint:.0f}s) exceeded {max_wait_hint_sec}s; switching workers."
-            )
+            cap = max_wait_hint_sec if max_wait_hint_sec is not None else timeout_sec + 120
+            if wait_hint > cap:
+                raise TimeoutError(
+                    f"AI Horde queue too busy ({last_status}); aborting early instead of waiting past {timeout_sec}s."
+                )
 
     raise TimeoutError(f"AI Horde job {job_id} timed out after {timeout_sec}s ({last_status}).")
 
