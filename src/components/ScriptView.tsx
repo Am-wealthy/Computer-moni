@@ -513,7 +513,7 @@ export function ScriptView({ project, onUpdateSceneById }: ScriptViewProps) {
                     <div className="flex items-start justify-between gap-2">
                       <div>
                         <p className="font-mono text-[11px] text-[var(--color-accent)]">
-                          Stage {st.stage}/3 · {st.actionType}
+                          Stage {st.stage}/7 · {st.actionType}
                         </p>
                         <h4 className="font-display text-sm font-semibold text-[var(--color-ink)] mt-0.5">
                           {st.title}

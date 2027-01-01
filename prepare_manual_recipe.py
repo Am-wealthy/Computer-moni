@@ -28,11 +28,14 @@ from pathlib import Path
 from typing import Any
 
 from design_engine import (
+    FINAL_STAGE_INDEX,
     POOL_A_PALETTES,
     POOL_B_FURNITURE,
     POOL_C_RUGS,
     POOL_D_WALL_STYLING,
     POOL_E_LIGHTING_DECOR,
+    STAGE_COUNT,
+    STAGE_KEYS,
     build_stage_prompts,
     draw_unique_recipe,
     get_fallback_recipe_script,
@@ -63,7 +66,7 @@ def find_manual_stage_image(stage_num: int, manual_dir: str | Path = DEFAULT_MAN
 def find_all_manual_stage_images(manual_dir: str | Path = DEFAULT_MANUAL_DIR) -> dict[int, Path]:
     """Return mapping {stage_num: Path} for every manual stage image currently present."""
     found: dict[int, Path] = {}
-    for stage_num in range(4):
+    for stage_num in range(STAGE_COUNT):
         match = find_manual_stage_image(stage_num, manual_dir)
         if match is not None:
             found[stage_num] = match
@@ -154,9 +157,9 @@ def load_manual_recipe_bundle(
     narration: dict[str, str] | None = None
     if isinstance(raw_narration, dict) and all(
         isinstance(raw_narration.get(k), str) and raw_narration[k].strip()
-        for k in ("stage_0", "stage_1", "stage_2", "stage_3")
+        for k in STAGE_KEYS
     ):
-        narration = {k: raw_narration[k].strip() for k in ("stage_0", "stage_1", "stage_2", "stage_3")}
+        narration = {k: raw_narration[k].strip() for k in STAGE_KEYS}
 
     return recipe, stages, narration
 
@@ -176,14 +179,12 @@ def format_prompts_cheatsheet(
         f"POOLS:  A={recipe['pool_a']['name']} | B={recipe['pool_b']['name']} | "
         f"C={recipe['pool_c']['name']} | D={recipe['pool_d']['name']} | E={recipe['pool_e']['name']}",
         "",
-        "HOW TO USE:",
+        f"HOW TO USE ({STAGE_COUNT} SEQUENTIAL STAGES: 0 -> {FINAL_STAGE_INDEX}):",
         "1. Open Gemini web (or your preferred image editor).",
-        f"2. For Stage 0, upload: {recipe['room']['path']}",
-        "3. For Stage 1, upload the image you saved as stage_0.png.",
-        "4. For Stage 2, upload the image you saved as stage_1.png.",
-        "5. For Stage 3, upload the image you saved as stage_2.png.",
-        f"6. Save each output inside '{out_dir}/' with the exact filenames shown below.",
-        "7. Run: python main.py  (or push manual_stages/ to GitHub and run the workflow).",
+        f"2. For Stage 0, upload: {recipe['room']['path']} (or base_room from the artifact).",
+        f"3. For each next stage (1 -> {FINAL_STAGE_INDEX}), upload the previous stage's saved image.",
+        f"4. Save every output inside '{out_dir}/' as stage_0.png through stage_{FINAL_STAGE_INDEX}.png.",
+        "5. Run: python main.py  (or push manual_stages/ to GitHub and run Daily Room Makeover Short).",
         "",
         "=" * 72,
     ]
@@ -194,7 +195,7 @@ def format_prompts_cheatsheet(
         lines.extend(
             [
                 "",
-                f"STAGE {s_num}/3 — {st['title']} ({st['action_type']})",
+                f"STAGE {s_num}/{FINAL_STAGE_INDEX} — {st['title']} ({st['action_type']})",
                 f"  Upload image: {prev_file}",
                 f"  Save result:  {save_file}",
                 f"  Voiceover:    {narration[st['key']]}",
@@ -209,25 +210,115 @@ def format_prompts_cheatsheet(
     return "\n".join(lines)
 
 
+def _generate_script_with_gemini_if_available(recipe: dict[str, Any]) -> tuple[dict[str, str], str]:
+    """Use active GEMINI_API_KEY to write the 4-part script when available."""
+    import os
+    from design_engine import build_recipe_director_prompt
+
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if not api_key:
+        return get_fallback_recipe_script(recipe), "fallback (no GEMINI_API_KEY)"
+    try:
+        from google import genai
+        from google.genai import types
+
+        client = genai.Client(api_key=api_key)
+        prompt = build_recipe_director_prompt(recipe)
+        for model_name in ("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"):
+            try:
+                resp = client.models.generate_content(
+                    model=model_name,
+                    contents=[prompt],
+                    config=types.GenerateContentConfig(
+                        response_mime_type="application/json",
+                        temperature=0.9,
+                    ),
+                )
+                text = (resp.text or "").strip()
+                if text.startswith("```"):
+                    text = text.strip("`").lstrip("json").strip()
+                parsed = json.loads(text)
+                if isinstance(parsed, dict) and all(
+                    isinstance(parsed.get(k), str) and parsed[k].strip()
+                    for k in STAGE_KEYS
+                ):
+                    return (
+                        {k: parsed[k].strip() for k in STAGE_KEYS},
+                        f"gemini:{model_name}",
+                    )
+            except Exception:
+                continue
+    except Exception:
+        pass
+    return get_fallback_recipe_script(recipe), "fallback (Gemini unavailable)"
+
+
 def write_manual_recipe_pack(
     manual_dir: str | Path = DEFAULT_MANUAL_DIR,
     preferred_image_id: int | None = None,
+    use_gemini: bool = True,
 ) -> tuple[Path, Path]:
+    import os
+    import shutil
+
     out_dir = Path(manual_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     recipe = draw_unique_recipe(preferred_image_id=preferred_image_id)
     stages = build_stage_prompts(recipe)
-    narration = get_fallback_recipe_script(recipe)
+    if use_gemini:
+        narration, script_source = _generate_script_with_gemini_if_available(recipe)
+    else:
+        narration, script_source = get_fallback_recipe_script(recipe), "fallback"
+
+    src_room_path = Path(recipe["room"]["path"])
+    base_copy_name = f"base_room{src_room_path.suffix.lower() or '.jpg'}"
+    base_copy_path = out_dir / base_copy_name
+    if src_room_path.is_file():
+        for old in out_dir.glob("base_room.*"):
+            try:
+                old.unlink()
+            except OSError:
+                pass
+        shutil.copyfile(src_room_path, base_copy_path)
 
     bundle = export_recipe_bundle(recipe, stages, narration)
+    bundle["script_source"] = script_source
+    bundle["base_room_file"] = base_copy_name
     recipe_file = out_dir / MANUAL_RECIPE_FILENAME
     recipe_file.write_text(json.dumps(bundle, indent=2), encoding="utf-8")
 
+    cheatsheet = format_prompts_cheatsheet(recipe, stages, narration, manual_dir=out_dir)
     prompts_file = out_dir / MANUAL_PROMPTS_FILENAME
-    prompts_file.write_text(
-        format_prompts_cheatsheet(recipe, stages, narration, manual_dir=out_dir),
-        encoding="utf-8",
-    )
+    prompts_file.write_text(cheatsheet, encoding="utf-8")
+
+    step_summary = os.environ.get("GITHUB_STEP_SUMMARY", "").strip()
+    if step_summary:
+        try:
+            server = os.environ.get("GITHUB_SERVER_URL", "https://github.com").rstrip("/")
+            repo = os.environ.get("GITHUB_REPOSITORY", "").strip()
+            ref_name = os.environ.get("GITHUB_REF_NAME", "main").strip() or "main"
+            rel_room = str(recipe["room"]["path"]).replace("\\", "/").lstrip("/")
+            with open(step_summary, "a", encoding="utf-8") as sf:
+                sf.write(f"## Manual Makeover Prompts — `{recipe['recipe_code']}`\n\n")
+                sf.write(f"- **Room:** {recipe['room']['room_type']} (`image_id={recipe['image_id']}`)\n")
+                sf.write(f"- **Image to upload into Gemini for Stage 0:** `{rel_room}` (also included in artifact as `{base_copy_name}`)\n")
+                if repo:
+                    blob_url = f"{server}/{repo}/blob/{ref_name}/{rel_room}"
+                    raw_url = f"{blob_url}?raw=true"
+                    sf.write(f"- **Direct link to open/save image:** [{src_room_path.name}]({blob_url})\n")
+                    sf.write(f"- **Script source:** `{script_source}`\n\n")
+                    sf.write(f"![Base room {recipe['image_id']}: {recipe['room']['room_type']}]({raw_url})\n\n")
+                else:
+                    sf.write(f"- **Script source:** `{script_source}`\n\n")
+                sf.write("```text\n" + cheatsheet + "\n```\n\n")
+                sf.write("### Next Steps\n")
+                sf.write(f"1. Download `manual-prompts-pack` below (contains `{base_copy_name}`, `PROMPTS.txt`, and `recipe.json`) or save the image shown above.\n")
+                sf.write(f"2. Open Gemini web, upload `{base_copy_name}` for **Stage 0**, then feed each previous result into **Stage 1 → Stage {FINAL_STAGE_INDEX}**.\n")
+                sf.write(f"3. Upload `stage_0.png` through `stage_{FINAL_STAGE_INDEX}.png` and `recipe.json` into **`manual_stages/`** in this repo.\n")
+                sf.write("4. Open **Actions → Daily Room Makeover Short → Run workflow** to stitch the final 9:16 video with Kokoro voiceover.\n")
+        except OSError:
+            pass
+
     return recipe_file, prompts_file
 
 
@@ -246,11 +337,17 @@ def _cli() -> int:
         default=None,
         help="Optional standby room ID (1..10). Omit to auto-rotate unused rooms.",
     )
+    parser.add_argument(
+        "--no-gemini",
+        action="store_true",
+        help="Skip Gemini API script drafting and use the instant deterministic script.",
+    )
     args = parser.parse_args()
 
     recipe_file, prompts_file = write_manual_recipe_pack(
         manual_dir=args.output_dir,
         preferred_image_id=args.image_id,
+        use_gemini=not args.no_gemini,
     )
     print(f"Created manual recipe: {recipe_file}")
     print(f"Created prompt sheet:  {prompts_file}")

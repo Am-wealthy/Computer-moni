@@ -1,0 +1,62 @@
+name: Prepare Manual Makeover Prompts
+
+on:
+  workflow_dispatch:
+    inputs:
+      image_id:
+        description: "Optional standby room ID (1-10). Leave blank to auto-rotate unused rooms."
+        required: false
+        default: ""
+        type: string
+
+jobs:
+  prepare-prompts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install minimal dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install google-genai>=1.14.0
+
+      - name: Restore recipe history
+        uses: actions/cache@v4
+        with:
+          path: |
+            recipe_history.json
+            used_rooms.json
+          key: room-rotation-${{ github.run_id }}
+          restore-keys: |
+            room-rotation-
+
+      - name: Generate unique recipe and all 8 Gemini web prompts (Stages 0-7)
+        env:
+          PYTHONUNBUFFERED: "1"
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          INPUT_IMAGE_ID: ${{ github.event.inputs.image_id }}
+        run: |
+          if [ -n "$INPUT_IMAGE_ID" ]; then
+            python prepare_manual_recipe.py --image-id "$INPUT_IMAGE_ID"
+          else
+            python prepare_manual_recipe.py
+          fi
+
+      - name: Upload manual prompt pack artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: manual-prompts-pack
+          path: |
+            manual_stages/base_room.*
+            manual_stages/recipe.json
+            manual_stages/PROMPTS.txt
+          retention-days: 14

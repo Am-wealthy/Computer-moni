@@ -20,15 +20,21 @@ jobs:
           python-version: "3.11"
           cache: "pip"
 
-      - name: Install FFmpeg and system fonts
+      - name: Install FFmpeg, espeak-ng, and system fonts
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core
+          sudo apt-get install -y --no-install-recommends ffmpeg espeak-ng fonts-dejavu-core
 
       - name: Install Python dependencies
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
+
+      - name: Cache Kokoro TTS model weights
+        uses: actions/cache@v4
+        with:
+          path: kokoro_models
+          key: kokoro-v1-0-onnx
 
       - name: Restore room rotation and recipe history
         uses: actions/cache@v4
@@ -49,6 +55,7 @@ jobs:
           STABILITY_API_KEY: ${{ secrets.STABILITY_API_KEY }}
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           AI_HORDE_API_KEY: ${{ secrets.AI_HORDE_API_KEY }}
+          KOKORO_VOICE: ${{ vars.KOKORO_VOICE }}
         run: python main.py
 
       - name: Upload final video artifact

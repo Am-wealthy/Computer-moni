@@ -19,9 +19,19 @@ export interface DrawnRecipe {
   denoisingStrength: number;
 }
 
+export type RecipeStageKey =
+  | 'stage_0'
+  | 'stage_1'
+  | 'stage_2'
+  | 'stage_3'
+  | 'stage_4'
+  | 'stage_5'
+  | 'stage_6'
+  | 'stage_7';
+
 export interface RecipeStagePrompt {
   stage: number;
-  key: 'stage_0' | 'stage_1' | 'stage_2' | 'stage_3';
+  key: RecipeStageKey;
   title: string;
   actionType: string;
   positive: string;
@@ -30,12 +40,10 @@ export interface RecipeStagePrompt {
   verifyHint: string;
 }
 
-export interface RecipeScript {
-  stage_0: string;
-  stage_1: string;
-  stage_2: string;
-  stage_3: string;
-}
+export type RecipeScript = Record<RecipeStageKey, string>;
+
+export const RECIPE_STAGE_COUNT = 8;
+export const FINAL_RECIPE_STAGE_INDEX = RECIPE_STAGE_COUNT - 1;
 
 export const POOL_A_PALETTES: DesignPoolOption[] = [
   {
@@ -383,16 +391,26 @@ export function buildStagePrompts(recipe: DrawnRecipe): RecipeStagePrompt[] {
     {
       stage: 1,
       key: 'stage_1',
-      title: pa.name,
-      actionType: 'Walls, Curtains & Fabrics',
-      positive: `Keep all previous stage cleanup plus the exact room architecture, window placement, doors, ceiling layout, flooring, and camera angle completely unchanged. Completely replace the original loud wall colors, wallpaper, curtains, and main bedding or upholstery with: ${pa.detail}. Maintain realistic fabric folds and soft shadows.`,
+      title: 'Paint & Walls',
+      actionType: 'Wall Refresh',
+      positive: `Keep all previous stage cleanup plus the exact room architecture, window placement, doors, ceiling layout, flooring, furniture layout, and camera angle completely unchanged. Repaint and smooth the walls to match the ${pa.name} palette (${pa.detail}), replacing any loud wallpaper or mismatched wall colors with a refined matte finish.`,
       negative: neg,
       denoisingStrength: strength,
-      verifyHint: `walls, curtains, and main fabrics transformed to ${pa.name}`,
+      verifyHint: `walls refreshed into ${pa.name} matte finish`,
     },
     {
       stage: 2,
       key: 'stage_2',
+      title: pa.name,
+      actionType: 'Curtains & Fabrics',
+      positive: `Keep all previous stage transformations (${pa.name} refreshed walls) plus the exact room architecture, windows, doors, ceiling, flooring, and camera angle completely unchanged. Replace the curtains, drapes, bedding, sofa cushions, and primary fabrics with: ${pa.detail}. Maintain realistic fabric folds and soft natural shadows.`,
+      negative: neg,
+      denoisingStrength: strength,
+      verifyHint: `curtains and main fabrics coordinated to ${pa.name}`,
+    },
+    {
+      stage: 3,
+      key: 'stage_3',
       title: pb.name,
       actionType: 'Furniture Upgrade',
       positive: `Keep all previous stage transformations (${pa.name} walls, drapes, and fabrics) plus the exact room architecture and camera angle completely unchanged. Replace the dated nightstands, side tables, coffee table, or media console with: ${pb.detail}. Keep the bed or sofa structure and curtains completely unwarped with realistic shadows.`,
@@ -401,14 +419,44 @@ export function buildStagePrompts(recipe: DrawnRecipe): RecipeStagePrompt[] {
       verifyHint: `upgraded ${pb.name} furniture piece cleanly rendered`,
     },
     {
-      stage: 3,
-      key: 'stage_3',
-      title: 'Frames, Lights & Rug',
-      actionType: 'Decor & Glowing Lights',
-      positive: `Keep all previous stage transformations (${pa.name} walls/drapes/fabrics and ${pb.name} furniture) plus the exact room architecture and camera angle completely unchanged. Add ALL THREE visible layers clearly together: (1) FLOOR RUG: ${pc.detail}; (2) WALL FRAMES & STYLING: ${pd.detail}; (3) GLOWING FANCY LIGHTS & COZY DECOR: ${pe.detail}. Turn ON every lamp, sconce, pendant, and fairy wire light with warm golden glowing light sources casting cozy realistic evening ambiance and soft shadows across the room.`,
+      stage: 4,
+      key: 'stage_4',
+      title: pc.name,
+      actionType: 'Floor Rug Layer',
+      positive: `Keep all previous stage transformations (${pa.name} walls/drapes/fabrics and ${pb.name} furniture) plus the exact room architecture and camera angle completely unchanged. Add a large properly sized ${pc.detail} neatly centered beneath the main bed or seating area to ground the entire floor with realistic woven texture and shadows.`,
+      negative: neg,
+      denoisingStrength: Number(Math.min(0.58, Math.max(0.46, strength)).toFixed(2)),
+      verifyHint: `floor rug (${pc.name}) clearly visible on floor`,
+    },
+    {
+      stage: 5,
+      key: 'stage_5',
+      title: pd.name,
+      actionType: 'Wall Frames & Art',
+      positive: `Keep all previous stage transformations (${pa.name} walls/drapes/fabrics, ${pb.name} furniture, and ${pc.name}) plus the exact room architecture and camera angle completely unchanged. Mount ${pd.detail} cleanly level and centered on the main wall with crisp framing, balanced spacing, and realistic wall shadows.`,
+      negative: neg,
+      denoisingStrength: Number(Math.min(0.58, Math.max(0.47, strength + 0.02)).toFixed(2)),
+      verifyHint: `wall styling (${pd.name}) mounted cleanly on main wall`,
+    },
+    {
+      stage: 6,
+      key: 'stage_6',
+      title: 'Glowing Lights',
+      actionType: 'Fairy Lights & Lamps',
+      positive: `Keep all previous stage transformations (${pa.name} walls/drapes/fabrics, ${pb.name} furniture, ${pc.name}, and ${pd.name}) plus the exact room architecture and camera angle completely unchanged. Install and TURN ON the signature lighting from: ${pe.detail}. Every lamp, sconce, pendant, and fairy wire light must glow with warm golden evening light casting cozy realistic highlights and soft shadows.`,
       negative: neg,
       denoisingStrength: Number(Math.min(0.6, Math.max(0.5, strength + 0.04)).toFixed(2)),
-      verifyHint: `floor rug (${pc.name}), wall frames (${pd.name}), and glowing lights (${pe.name})`,
+      verifyHint: `glowing lights (${pe.name}) visibly turned on`,
+    },
+    {
+      stage: 7,
+      key: 'stage_7',
+      title: 'Final Cozy Reveal',
+      actionType: 'Styling & Reveal',
+      positive: `Keep all previous stage transformations (${pa.name} walls/drapes/fabrics, ${pb.name} furniture, ${pc.name}, ${pd.name}, and glowing ${pe.name}) plus the exact room architecture and camera angle completely unchanged. Finish the room with designer magazine styling: neatly arranged plush accent pillows, a draped textured throw blanket, lush indoor greenery, aesthetic stacked books or candle tray on the table, and balanced warm golden glow showcasing all three signature layers clearly — (1) FLOOR RUG: ${pc.detail}; (2) WALL FRAMES: ${pd.detail}; (3) GLOWING LIGHTS: ${pe.detail}.`,
+      negative: neg,
+      denoisingStrength: Number(Math.min(0.56, Math.max(0.45, strength)).toFixed(2)),
+      verifyHint: `final reveal with floor rug (${pc.name}), wall frames (${pd.name}), and glowing lights (${pe.name})`,
     },
   ];
 }
@@ -427,8 +475,12 @@ export function buildFallbackRecipeScript(recipe: DrawnRecipe): RecipeScript {
 
   return {
     stage_0: hook,
-    stage_1: `First, we swap the walls, drapes, and main fabrics into a cohesive ${pa} palette.`,
-    stage_2: `Next, we upgrade the dated pieces to ${pb} furniture for clean designer balance.`,
-    stage_3: `Finally, we add the ${pc}, mount the ${pd}, and light up the ${pe}. Subscribe for the next makeover!`,
+    stage_1: `First, we clear the clutter and refresh the walls in smooth ${pa} tones.`,
+    stage_2: `Next, we hang coordinated drapes and layer crisp ${pa} fabrics.`,
+    stage_3: `Then we swap the dated tables for sleek ${pb} furniture.`,
+    stage_4: `Now we anchor the entire floor with a ${pc}.`,
+    stage_5: `On the main wall, we mount the ${pd} for instant balance.`,
+    stage_6: `Here comes the magic—we turn on the ${pe}.`,
+    stage_7: `Final plush pillows, greenery, and cozy glow complete this ${pa} reveal. Subscribe for the next makeover!`,
   };
 }

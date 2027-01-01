@@ -29,21 +29,22 @@ class TestManualRecipe(unittest.TestCase):
             self.assertEqual(prompts_file.name, MANUAL_PROMPTS_FILENAME)
             self.assertTrue(recipe_file.is_file())
             self.assertTrue(prompts_file.is_file())
+            self.assertTrue(any(p.stat().st_size > 0 for p in manual_dir.glob("base_room.*")))
 
             prompts_text = prompts_file.read_text(encoding="utf-8")
-            self.assertIn("STAGE 0/3", prompts_text)
-            self.assertIn("STAGE 3/3", prompts_text)
+            self.assertIn("STAGE 0/7", prompts_text)
+            self.assertIn("STAGE 7/7", prompts_text)
             self.assertIn("stage_0.png", prompts_text)
-            self.assertIn("stage_3.png", prompts_text)
+            self.assertIn("stage_7.png", prompts_text)
 
             loaded = load_manual_recipe_bundle(manual_dir=manual_dir)
             self.assertIsNotNone(loaded)
             recipe, stages, narration = loaded  # type: ignore[misc]
             self.assertEqual(recipe["image_id"], 2)
             self.assertRegex(recipe["recipe_code"], r"^IMG02-P\d-F\d-R\d-W\d-L\d$")
-            self.assertEqual(len(stages), 4)
+            self.assertEqual(len(stages), 8)
             self.assertIsNotNone(narration)
-            self.assertEqual(set(narration.keys()), {"stage_0", "stage_1", "stage_2", "stage_3"})
+            self.assertEqual(set(narration.keys()), {f"stage_{i}" for i in range(8)})
 
     def test_loads_framestage_web_export_schema(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -64,9 +65,13 @@ class TestManualRecipe(unittest.TestCase):
                 },
                 "narration": {
                     "stage_0": "Hook line.",
-                    "stage_1": "Stage one line.",
-                    "stage_2": "Stage two line.",
-                    "stage_3": "Stage three line. Subscribe!",
+                    "stage_1": "Wall paint line.",
+                    "stage_2": "Curtains and fabrics line.",
+                    "stage_3": "Furniture line.",
+                    "stage_4": "Floor rug line.",
+                    "stage_5": "Wall frames line.",
+                    "stage_6": "Glowing lights line.",
+                    "stage_7": "Final reveal line. Subscribe!",
                 },
             }
             (manual_dir / MANUAL_RECIPE_FILENAME).write_text(json.dumps(web_payload), encoding="utf-8")
@@ -77,8 +82,8 @@ class TestManualRecipe(unittest.TestCase):
             self.assertEqual(recipe["recipe_code"], "IMG04-P3-F2-R4-W1-L5")
             self.assertEqual(recipe["pool_a"]["code"], "P3")
             self.assertEqual(recipe["pool_e"]["code"], "L5")
-            self.assertEqual(len(stages), 4)
-            self.assertEqual(narration["stage_2"], "Stage two line.")
+            self.assertEqual(len(stages), 8)
+            self.assertEqual(narration["stage_7"], "Final reveal line. Subscribe!")
 
     def test_finds_manual_stage_images_with_flexible_names(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

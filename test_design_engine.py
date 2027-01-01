@@ -54,19 +54,19 @@ class TestDesignEngine(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             recipe = draw_unique_recipe(history_path=Path(tmp) / "h.json", rng=rng)
             stages = build_stage_prompts(recipe)
-            self.assertEqual(len(stages), 4)
+            self.assertEqual(len(stages), 8)
             for s in stages:
                 self.assertGreaterEqual(s["denoising_strength"], 0.45)
                 self.assertLessEqual(s["denoising_strength"], 0.60)
                 self.assertIn("unchanged", s["positive"].lower())
                 self.assertIn("watermark", s["negative"].lower())
 
-            stage3_pos = stages[3]["positive"]
-            self.assertIn(recipe["pool_c"]["detail"], stage3_pos)
-            self.assertIn(recipe["pool_d"]["detail"], stage3_pos)
-            self.assertIn(recipe["pool_e"]["detail"], stage3_pos)
+            final_pos = stages[7]["positive"]
+            self.assertIn(recipe["pool_c"]["detail"], final_pos)
+            self.assertIn(recipe["pool_d"]["detail"], final_pos)
+            self.assertIn(recipe["pool_e"]["detail"], final_pos)
 
-            retry = build_stage3_retry_prompt(stage3_pos, ["wall_frames", "glowing_lights"], recipe)
+            retry = build_stage3_retry_prompt(final_pos, ["wall_frames", "glowing_lights"], recipe)
             self.assertIn("CRITICAL VISUAL PRIORITY", retry)
             self.assertIn("MOUNTED WALL FRAMES", retry)
             self.assertIn("FAIR", retry.upper())
@@ -94,12 +94,16 @@ class TestDesignEngine(unittest.TestCase):
             recipe = draw_unique_recipe(history_path=Path(tmp) / "h.json", rng=random.Random(5))
             prompt = build_recipe_director_prompt(recipe)
             self.assertIn(recipe["recipe_code"], prompt)
+            self.assertIn("stage_7", prompt)
             script = get_fallback_recipe_script(recipe, rng=random.Random(5))
+            self.assertEqual(len(script), 8)
             self.assertIn(recipe["pool_a"]["name"], script["stage_1"])
-            self.assertIn(recipe["pool_b"]["name"], script["stage_2"])
-            self.assertIn(recipe["pool_c"]["name"], script["stage_3"])
-            self.assertIn(recipe["pool_d"]["name"], script["stage_3"])
-            self.assertIn(recipe["pool_e"]["name"], script["stage_3"])
+            self.assertIn(recipe["pool_a"]["name"], script["stage_2"])
+            self.assertIn(recipe["pool_b"]["name"], script["stage_3"])
+            self.assertIn(recipe["pool_c"]["name"], script["stage_4"])
+            self.assertIn(recipe["pool_d"]["name"], script["stage_5"])
+            self.assertIn(recipe["pool_e"]["name"], script["stage_6"])
+            self.assertIn("subscribe", script["stage_7"].lower())
 
 
 if __name__ == "__main__":

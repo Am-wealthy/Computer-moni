@@ -34,6 +34,9 @@ from makeover_director import (
     normalize_makeover_plan,
 )
 from design_engine import (
+    FINAL_STAGE_INDEX,
+    STAGE_COUNT,
+    STAGE_KEYS,
     build_recipe_director_prompt,
     build_stage3_retry_prompt,
     build_stage_prompts,
@@ -1038,6 +1041,47 @@ def draw_pointer_and_preview(
     return canvas.convert("RGB")
 
 
+KOKORO_MODEL_DIR = Path("kokoro_models")
+KOKORO_MODEL_URL = "https://huggingface.co/fastrtc/kokoro-onnx/resolve/main/kokoro-v1.0.onnx"
+KOKORO_VOICES_URL = "https://huggingface.co/fastrtc/kokoro-onnx/resolve/main/voices-v1.0.bin"
+_KOKORO_INSTANCE: Any = None
+
+
+def _get_kokoro_engine() -> Any:
+    """Lazily download (once) and load kokoro-onnx model weights for local free TTS."""
+    global _KOKORO_INSTANCE
+    if _KOKORO_INSTANCE is not None:
+        return _KOKORO_INSTANCE
+
+    from kokoro_onnx import Kokoro
+
+    KOKORO_MODEL_DIR.mkdir(parents=True, exist_ok=True)
+    model_path = KOKORO_MODEL_DIR / "kokoro-v1.0.onnx"
+    voices_path = KOKORO_MODEL_DIR / "voices-v1.0.bin"
+
+    for url, dest in ((KOKORO_MODEL_URL, model_path), (KOKORO_VOICES_URL, voices_path)):
+        if not dest.is_file() or dest.stat().st_size == 0:
+            print(f"    Downloading Kokoro asset '{dest.name}'...")
+            with requests.get(url, stream=True, timeout=180) as resp:
+                resp.raise_for_status()
+                with open(dest, "wb") as out:
+                    for chunk in resp.iter_content(chunk_size=1024 * 1024):
+                        if chunk:
+                            out.write(chunk)
+
+    _KOKORO_INSTANCE = Kokoro(str(model_path), str(voices_path))
+    return _KOKORO_INSTANCE
+
+
+def _kokoro_voice_candidates() -> tuple[str, ...]:
+    preferred = os.environ.get("KOKORO_VOICE", "").strip()
+    ordered: list[str] = []
+    for v in (preferred, "am_michael", "af_heart"):
+        if v and v not in ordered:
+            ordered.append(v)
+    return tuple(ordered)
+
+
 async def _synthesize_edge_tts(text: str, output_path: str, voice_id: str) -> None:
     communicate = edge_tts.Communicate(text, voice_id)
     await communicate.save(output_path)
@@ -1054,6 +1098,16 @@ def generate_voiceover(
     Never switches voices mid-script. Raises an error if the locked voice fails after retries
     so callers can keep all segments on one consistent voice.
     """
+    if voice_lock.engine == "kokoro":
+        import soundfile as sf
+
+        kokoro = _get_kokoro_engine()
+        samples, sample_rate = kokoro.create(text, voice=voice_lock.voice_id, speed=1.0)
+        sf.write(output_path, samples, sample_rate)
+        if os.path.exists(output_path) and os.path.getsize(output_path) > 0:
+            return
+        raise RuntimeError(f"Locked Kokoro voice '{voice_lock.voice_id}' produced empty audio.")
+
     if voice_lock.engine == "edge-tts":
         last_err: Exception | None = None
         for attempt in range(1, retries + 1):
@@ -1087,15 +1141,44 @@ def synthesize_all_voiceovers_locked(
     """Synthesize EVERY narration line with ONE locked voice ID (zero mid-video switching).
 
     Priority order:
-      1. en-US-AndrewMultilingualNeural (Andrew, US Baritone)
-      2. en-US-AndrewNeural             (1st fallback)
-      3. en-US-BrianNeural              (Brian, US Clear, 2nd fallback)
-      4. gtts:com                       (emergency final fallback)
+      1. kokoro:am_michael (or KOKORO_VOICE env override, local free neural TTS)
+      2. kokoro:af_heart
+      3. edge-tts:en-US-AndrewMultilingualNeural -> AndrewNeural -> BrianNeural
+      4. gtts:com (emergency final fallback)
     """
     last_err: Exception | None = None
+
+    for k_voice in _kokoro_voice_candidates():
+        lock = VoiceLock(engine="kokoro", voice_id=k_voice)
+        audio_paths: dict[str, str] = {}
+        try:
+            for key, line in script_segments:
+                out_path = str(tmp_dir / f"{key}.wav")
+                generate_voiceover(line, out_path, lock)
+                audio_paths[key] = out_path
+            print(
+                f"    All {len(script_segments)} voiceover segments locked to "
+                f"{lock.engine}:{lock.voice_id}."
+            )
+            return audio_paths, lock
+        except Exception as exc:
+            last_err = exc
+            for stale_path in audio_paths.values():
+                try:
+                    os.remove(stale_path)
+                except OSError:
+                    pass
+            print(
+                f"    Kokoro voice {lock.voice_id} unavailable ({exc}); "
+                f"trying next single-voice fallback..."
+            )
+            # Skip remaining Kokoro voices only if the engine/model itself failed to load
+            if isinstance(exc, (ImportError, ModuleNotFoundError)):
+                break
+
     for candidate_voice in TTS_VOICES:
         lock = VoiceLock(engine="edge-tts", voice_id=candidate_voice)
-        audio_paths: dict[str, str] = {}
+        audio_paths = {}
         try:
             for key, line in script_segments:
                 out_path = str(tmp_dir / f"{key}.mp3")
@@ -1120,7 +1203,7 @@ def synthesize_all_voiceovers_locked(
             )
 
     print(
-        f"    All Edge TTS voices failed ({last_err}); re-synthesizing ALL segments "
+        f"    All neural TTS voices failed ({last_err}); re-synthesizing ALL segments "
         f"consistently with emergency fallback gtts:com (zero mixed voices)."
     )
     fallback_lock = VoiceLock(engine="gtts", voice_id="com")
@@ -1401,9 +1484,9 @@ def _generate_recipe_script_with_gemini(
                 ),
             )
             parsed = json.loads(strip_json_fences((response.text or "").strip()))
-            if all(isinstance(parsed.get(k), str) and parsed[k].strip() for k in ("stage_0", "stage_1", "stage_2", "stage_3")):
-                print(f"    Dynamic 4-part script generated via {model_name} for {recipe['recipe_code']}.")
-                return {k: parsed[k].strip() for k in ("stage_0", "stage_1", "stage_2", "stage_3")}
+            if all(isinstance(parsed.get(k), str) and parsed[k].strip() for k in STAGE_KEYS):
+                print(f"    Dynamic {STAGE_COUNT}-part script generated via {model_name} for {recipe['recipe_code']}.")
+                return {k: parsed[k].strip() for k in STAGE_KEYS}
         except Exception:
             continue
     print(f"    Using dynamic fallback script for {recipe['recipe_code']}.")
@@ -1480,7 +1563,7 @@ def build_video(
         f"C:{recipe['pool_c']['name']} | D:{recipe['pool_d']['name']} | E:{recipe['pool_e']['name']}"
     )
 
-    print("1/6 Writing unique 4-part narration script synced to this exact recipe...")
+    print(f"1/6 Writing unique {STAGE_COUNT}-part narration script synced to this exact recipe...")
     if manual_narration is not None:
         narration = manual_narration
         print(f"    Using narration saved in {DEFAULT_MANUAL_DIR}/recipe.json.")
@@ -1501,7 +1584,7 @@ def build_video(
     with tempfile.TemporaryDirectory() as tmp_dir:
         tmp = Path(tmp_dir)
         try:
-            print("3/6 Synthesizing all 4 voiceover segments with a single locked voice ID...")
+            print(f"3/6 Synthesizing all {STAGE_COUNT} voiceover segments with a single locked voice ID...")
             script_segments = [(s["key"], narration[s["key"]]) for s in stages]
             audio_paths, active_voice_lock = synthesize_all_voiceovers_locked(script_segments, tmp)
             print(f"    Voice Lock Active: {active_voice_lock.engine}:{active_voice_lock.voice_id}")
@@ -1512,13 +1595,13 @@ def build_video(
                 stage_num = stage["stage"]
                 key = stage["key"]
                 print(
-                    f"4/6 Stage {stage_num}/3 [{stage['action_type']}] — '{stage['title']}' "
+                    f"4/6 Stage {stage_num}/{FINAL_STAGE_INDEX} [{stage['action_type']}] — '{stage['title']}' "
                     f"(denoising={stage['denoising_strength']}, seed={base_seed + stage_num})..."
                 )
 
                 manual_path = find_manual_stage_image(stage_num, DEFAULT_MANUAL_DIR)
                 if manual_path is not None:
-                    print(f"    Using manual image FIRST for Stage {stage_num}/3: {manual_path}")
+                    print(f"    Using manual image FIRST for Stage {stage_num}/{FINAL_STAGE_INDEX}: {manual_path}")
                     with Image.open(manual_path) as m_img:
                         cand_img = _clean_crop_image(m_img.convert("RGB").copy())
                     ok_m, reason_m = is_valid_image(cand_img)
@@ -1529,8 +1612,8 @@ def build_video(
                         updated_room = cand_img
                         aligned_x, aligned_y = stage["target_x_pct"], stage["target_y_pct"]
 
-                if manual_path is None and stage_num == 3:
-                    # CRITICAL Phase 3 Visual Quality Gate: up to 2 retries (3 total attempts)
+                if manual_path is None and stage_num == FINAL_STAGE_INDEX:
+                    # CRITICAL final-stage Visual Quality Gate: up to 2 retries (3 total attempts)
                     stage_img: Image.Image | None = None
                     aligned_x, aligned_y = stage["target_x_pct"], stage["target_y_pct"]
                     active_prompt = stage["positive"]
@@ -1554,8 +1637,8 @@ def build_video(
                         except RuntimeError as retry_exc:
                             if stage_img is not None:
                                 print(
-                                    f"    Stage 3 retry {retry_idx + 1}/3 skipped due to provider limits "
-                                    f"({str(retry_exc)[:120]}); keeping previous Stage 3 render."
+                                    f"    Final stage retry {retry_idx + 1}/3 skipped due to provider limits "
+                                    f"({str(retry_exc)[:120]}); keeping previous Stage {FINAL_STAGE_INDEX} render."
                                 )
                                 break
                             raise
@@ -1563,11 +1646,11 @@ def build_video(
                         passed, missing = _verify_stage3_quality_gate(cand_img, recipe, gemini_api_key)
                         if passed or retry_idx == 2:
                             print(
-                                f"    Stage 3 Quality Gate: passed={passed} "
+                                f"    Final Stage Quality Gate: passed={passed} "
                                 f"(attempt {retry_idx + 1}/3, missing={missing})"
                             )
                             break
-                        print(f"    Stage 3 missing {missing}; boosting emphasis and retrying...")
+                        print(f"    Final stage missing {missing}; boosting emphasis and retrying...")
                         active_prompt = build_stage3_retry_prompt(stage["positive"], missing, recipe)
                     updated_room = stage_img if stage_img is not None else current_room
                 elif manual_path is None:
@@ -1611,7 +1694,7 @@ def build_video(
                         .set_audio(stage_audio)
                     )
                     role = "hook"
-                elif stage_num == 3:
+                elif stage_num == FINAL_STAGE_INDEX:
                     # Hard ending trim strictly within <= 0.5s after the final spoken word!
                     seg_dur = compute_tight_end_trim(stage_audio.duration)
                     overlay_frame = _draw_step_card_overlay(
@@ -1723,7 +1806,7 @@ def main() -> int:
     cloudflare_account_id = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
     cloudflare_api_token = os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
     manual_found = find_all_manual_stage_images(DEFAULT_MANUAL_DIR)
-    if len(manual_found) == 4:
+    if len(manual_found) == STAGE_COUNT:
         gemini_api_key = os.environ.get("GEMINI_API_KEY", "").strip()
     else:
         gemini_api_key = require_env("GEMINI_API_KEY")
