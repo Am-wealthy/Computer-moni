@@ -1,0 +1,102 @@
+"""Unit tests for manual_stages recipe generation, loading, and image lookup."""
+
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from prepare_manual_recipe import (
+    MANUAL_PROMPTS_FILENAME,
+    MANUAL_RECIPE_FILENAME,
+    find_all_manual_stage_images,
+    find_manual_stage_image,
+    load_manual_recipe_bundle,
+    write_manual_recipe_pack,
+)
+
+
+class TestManualRecipe(unittest.TestCase):
+    def test_write_and_load_manual_recipe_pack(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            manual_dir = Path(tmp) / "manual_stages"
+            recipe_file, prompts_file = write_manual_recipe_pack(
+                manual_dir=manual_dir,
+                preferred_image_id=2,
+            )
+            self.assertEqual(recipe_file.name, MANUAL_RECIPE_FILENAME)
+            self.assertEqual(prompts_file.name, MANUAL_PROMPTS_FILENAME)
+            self.assertTrue(recipe_file.is_file())
+            self.assertTrue(prompts_file.is_file())
+
+            prompts_text = prompts_file.read_text(encoding="utf-8")
+            self.assertIn("STAGE 0/3", prompts_text)
+            self.assertIn("STAGE 3/3", prompts_text)
+            self.assertIn("stage_0.png", prompts_text)
+            self.assertIn("stage_3.png", prompts_text)
+
+            loaded = load_manual_recipe_bundle(manual_dir=manual_dir)
+            self.assertIsNotNone(loaded)
+            recipe, stages, narration = loaded  # type: ignore[misc]
+            self.assertEqual(recipe["image_id"], 2)
+            self.assertRegex(recipe["recipe_code"], r"^IMG02-P\d-F\d-R\d-W\d-L\d$")
+            self.assertEqual(len(stages), 4)
+            self.assertIsNotNone(narration)
+            self.assertEqual(set(narration.keys()), {"stage_0", "stage_1", "stage_2", "stage_3"})
+
+    def test_loads_framestage_web_export_schema(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            manual_dir = Path(tmp) / "manual_stages"
+            manual_dir.mkdir(parents=True, exist_ok=True)
+            web_payload = {
+                "recipe_code": "IMG04-P3-F2-R4-W1-L5",
+                "image_id": 4,
+                "room_type": "Master Bedroom Makeover",
+                "seed": 123456,
+                "denoising_strength": 0.54,
+                "pools": {
+                    "A_palette_walls": {"code": "P3", "name": "Emerald & Slate", "detail": "Soft warm grey walls"},
+                    "B_furniture": {"code": "F2", "name": "Light Natural Oak", "detail": "Light oak wood furniture"},
+                    "C_rug": {"code": "R4", "name": "Moroccan Berber Wool Rug", "detail": "Berber wool rug"},
+                    "D_wall_styling": {"code": "W1", "name": "Gallery Frame Trio", "detail": "3 black-framed prints"},
+                    "E_lighting_decor": {"code": "L5", "name": "Gold Wall Sconces & Mirrored Tray", "detail": "Warm gold sconces"},
+                },
+                "narration": {
+                    "stage_0": "Hook line.",
+                    "stage_1": "Stage one line.",
+                    "stage_2": "Stage two line.",
+                    "stage_3": "Stage three line. Subscribe!",
+                },
+            }
+            (manual_dir / MANUAL_RECIPE_FILENAME).write_text(json.dumps(web_payload), encoding="utf-8")
+
+            loaded = load_manual_recipe_bundle(manual_dir=manual_dir)
+            self.assertIsNotNone(loaded)
+            recipe, stages, narration = loaded  # type: ignore[misc]
+            self.assertEqual(recipe["recipe_code"], "IMG04-P3-F2-R4-W1-L5")
+            self.assertEqual(recipe["pool_a"]["code"], "P3")
+            self.assertEqual(recipe["pool_e"]["code"], "L5")
+            self.assertEqual(len(stages), 4)
+            self.assertEqual(narration["stage_2"], "Stage two line.")
+
+    def test_finds_manual_stage_images_with_flexible_names(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            manual_dir = Path(tmp) / "manual_stages"
+            manual_dir.mkdir(parents=True, exist_ok=True)
+            (manual_dir / "stage_0.png").write_bytes(b"fake-png-0")
+            (manual_dir / "stage1.jpg").write_bytes(b"fake-jpg-1")
+            (manual_dir / "3.webp").write_bytes(b"fake-webp-3")
+            # Empty file should be ignored
+            (manual_dir / "stage_2.png").write_bytes(b"")
+
+            found = find_all_manual_stage_images(manual_dir=manual_dir)
+            self.assertEqual(set(found.keys()), {0, 1, 3})
+            self.assertEqual(find_manual_stage_image(0, manual_dir).name, "stage_0.png")
+            self.assertEqual(find_manual_stage_image(1, manual_dir).name, "stage1.jpg")
+            self.assertIsNone(find_manual_stage_image(2, manual_dir))
+            self.assertEqual(find_manual_stage_image(3, manual_dir).name, "3.webp")
+
+
+if __name__ == "__main__":
+    unittest.main()

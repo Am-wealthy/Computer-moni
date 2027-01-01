@@ -42,6 +42,12 @@ from design_engine import (
     get_fallback_recipe_script,
     parse_stage3_quality_check,
 )
+from prepare_manual_recipe import (
+    DEFAULT_MANUAL_DIR,
+    find_all_manual_stage_images,
+    find_manual_stage_image,
+    load_manual_recipe_bundle,
+)
 from room_library import (
     build_real_room_director_prompt,
     get_fallback_plan_for_room,
@@ -1447,9 +1453,22 @@ def build_video(
     gemini_api_key: str,
     output_path: str,
 ) -> None:
-    print("0/6 Drawing unique combinatorial luxury makeover recipe (36,000+ combinations)...")
-    recipe = draw_unique_recipe()
-    stages = build_stage_prompts(recipe)
+    manual_images = find_all_manual_stage_images(DEFAULT_MANUAL_DIR)
+    manual_bundle = load_manual_recipe_bundle(DEFAULT_MANUAL_DIR)
+    if manual_bundle is not None:
+        recipe, stages, manual_narration = manual_bundle
+        print(
+            f"0/6 Loaded manual recipe '{recipe['recipe_code']}' from {DEFAULT_MANUAL_DIR}/recipe.json "
+            f"(manual images found: {sorted(manual_images.keys())})."
+        )
+    else:
+        manual_narration = None
+        print("0/6 Drawing unique combinatorial luxury makeover recipe (36,000+ combinations)...")
+        recipe = draw_unique_recipe()
+        stages = build_stage_prompts(recipe)
+        if manual_images:
+            print(f"    Manual images detected in {DEFAULT_MANUAL_DIR}/: {sorted(manual_images.keys())}")
+
     base_seed = int(recipe["seed"])
     room_entry = recipe["room"]
     print(
@@ -1462,7 +1481,11 @@ def build_video(
     )
 
     print("1/6 Writing unique 4-part narration script synced to this exact recipe...")
-    narration = _generate_recipe_script_with_gemini(recipe, gemini_api_key)
+    if manual_narration is not None:
+        narration = manual_narration
+        print(f"    Using narration saved in {DEFAULT_MANUAL_DIR}/recipe.json.")
+    else:
+        narration = _generate_recipe_script_with_gemini(recipe, gemini_api_key)
     print(json.dumps({"recipe_code": recipe["recipe_code"], "script": narration}, indent=2))
 
     print(f"2/6 Loading standby room photo '{room_entry['path']}' (1080x1920 clean crop)...")
@@ -1493,7 +1516,20 @@ def build_video(
                     f"(denoising={stage['denoising_strength']}, seed={base_seed + stage_num})..."
                 )
 
-                if stage_num == 3:
+                manual_path = find_manual_stage_image(stage_num, DEFAULT_MANUAL_DIR)
+                if manual_path is not None:
+                    print(f"    Using manual image FIRST for Stage {stage_num}/3: {manual_path}")
+                    with Image.open(manual_path) as m_img:
+                        cand_img = _clean_crop_image(m_img.convert("RGB").copy())
+                    ok_m, reason_m = is_valid_image(cand_img)
+                    if not ok_m:
+                        print(f"    Warning: manual image '{manual_path}' failed validation ({reason_m}); falling back to API routes.")
+                        manual_path = None
+                    else:
+                        updated_room = cand_img
+                        aligned_x, aligned_y = stage["target_x_pct"], stage["target_y_pct"]
+
+                if manual_path is None and stage_num == 3:
                     # CRITICAL Phase 3 Visual Quality Gate: up to 2 retries (3 total attempts)
                     stage_img: Image.Image | None = None
                     aligned_x, aligned_y = stage["target_x_pct"], stage["target_y_pct"]
@@ -1534,7 +1570,7 @@ def build_video(
                         print(f"    Stage 3 missing {missing}; boosting emphasis and retrying...")
                         active_prompt = build_stage3_retry_prompt(stage["positive"], missing, recipe)
                     updated_room = stage_img if stage_img is not None else current_room
-                else:
+                elif manual_path is None:
                     updated_room, aligned_x, aligned_y = regenerate_room_with_item(
                         current_room=current_room,
                         regenerate_prompt=stage["positive"],
@@ -1686,7 +1722,11 @@ def build_video(
 def main() -> int:
     cloudflare_account_id = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
     cloudflare_api_token = os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
-    gemini_api_key = require_env("GEMINI_API_KEY")
+    manual_found = find_all_manual_stage_images(DEFAULT_MANUAL_DIR)
+    if len(manual_found) == 4:
+        gemini_api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    else:
+        gemini_api_key = require_env("GEMINI_API_KEY")
     try:
         build_video(
             cloudflare_account_id=cloudflare_account_id,
