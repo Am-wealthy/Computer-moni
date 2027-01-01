@@ -50,6 +50,7 @@ DEFAULT_MANUAL_DIR = Path("manual_stages")
 MANUAL_RECIPE_FILENAME = "recipe.json"
 MANUAL_PROMPTS_FILENAME = "PROMPTS.txt"
 MANUAL_HTML_FILENAME = "OPEN_ME.html"
+MANUAL_GEMINI_INSTRUCTIONS_FILENAME = "00_READ_ME_FIRST_FOR_GEMINI.txt"
 IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".webp")
 
 
@@ -686,6 +687,66 @@ def format_html_guide(
 """
 
 
+def format_gemini_zip_instructions(
+    recipe: dict[str, Any],
+    stages: list[dict[str, Any]],
+    narration: dict[str, str],
+    base_room_filename: str,
+) -> str:
+    """Create the top-level instruction file Gemini reads first when given the whole ZIP."""
+    lines: list[str] = [
+        "=== INSTRUCTIONS FOR GEMINI (READ FIRST) ===",
+        "The user uploaded this entire ZIP archive directly to you so they do NOT have to copy-paste prompts.",
+        "Do NOT summarize these files and do NOT ask the user to read or paste anything.",
+        "Start generating Stage 0 immediately!",
+        "",
+        "YOUR TASK:",
+        f"Generate {STAGE_COUNT} sequential photorealistic interior makeover images for recipe {recipe['recipe_code']}",
+        f"({recipe['room']['room_type']}, Room ID #{recipe['image_id']}).",
+        "Keep 100% of the exact room architecture, camera angle, windows, doors, ceiling, and flooring consistent across every stage.",
+        "",
+        "DESIGN RECIPE SUMMARY:",
+        f"- Pool A (Walls & Fabrics): {recipe['pool_a']['name']}",
+        f"- Pool B (Furniture):       {recipe['pool_b']['name']}",
+        f"- Pool C (Floor Rug):       {recipe['pool_c']['name']}",
+        f"- Pool D (Wall Styling):    {recipe['pool_d']['name']}",
+        f"- Pool E (Lighting/Decor):  {recipe['pool_e']['name']}",
+        "",
+        "FILES INSIDE THIS ZIP:",
+        f"- {base_room_filename}  --> USE THIS exact image as the input photo for Stage 0.",
+        f"- {MANUAL_RECIPE_FILENAME}       --> IGNORE (the user's video stitcher needs this untouched).",
+        f"- {MANUAL_HTML_FILENAME}      --> IGNORE (duplicate human checklist).",
+        f"- {MANUAL_PROMPTS_FILENAME}       --> IGNORE (duplicate plain-text backup).",
+        "",
+        "HOW TO RESPOND:",
+        f"1. Start RIGHT NOW by editing `{base_room_filename}` using the STAGE 0/7 prompt below.",
+        f"2. Label EVERY generated image clearly with its exact target filename (stage_0.png through stage_{FINAL_STAGE_INDEX}.png).",
+        f"3. If you can only output ONE image per turn, output the current stage image now and end with: \"Ready — reply 'next' for Stage X/{FINAL_STAGE_INDEX} (stage_X.png).\"",
+        f"4. For Stage 1 through Stage {FINAL_STAGE_INDEX}, ALWAYS edit directly on top of the previous stage's generated image so every earlier upgrade stays intact.",
+        f"5. When Stage {FINAL_STAGE_INDEX} (stage_{FINAL_STAGE_INDEX}.png) is finished, tell the user: \"All {STAGE_COUNT} images are done! Save them as stage_0.png through stage_{FINAL_STAGE_INDEX}.png, upload them with {MANUAL_RECIPE_FILENAME} into manual_stages/ in GitHub, and run Actions -> Daily Room Makeover Short.\"",
+        "",
+        "=" * 72,
+    ]
+    for st in stages:
+        s_num = int(st["stage"])
+        input_name = base_room_filename if s_num == 0 else f"stage_{s_num - 1}.png (your previous generated image)"
+        output_name = f"stage_{s_num}.png"
+        vo = narration.get(st["key"], "")
+        lines.extend(
+            [
+                "",
+                f"STAGE {s_num}/{FINAL_STAGE_INDEX} — {st['title']} ({st['action_type']})",
+                f"INPUT IMAGE:  {input_name}",
+                f"OUTPUT LABEL: {output_name}",
+                f"EDIT PROMPT:  {st['positive']}",
+                f"AVOID:        {st['negative']}",
+                f"VOICEOVER CONTEXT (for tone only, do NOT render as text): {vo}",
+            ]
+        )
+    lines.append("")
+    return "\n".join(lines)
+
+
 def _generate_script_with_gemini_if_available(recipe: dict[str, Any]) -> tuple[dict[str, str], str]:
     """Use active GEMINI_API_KEY to write the 4-part script when available."""
     import os
@@ -777,6 +838,15 @@ def write_manual_recipe_pack(
     html_file = out_dir / MANUAL_HTML_FILENAME
     html_file.write_text(html_guide, encoding="utf-8")
 
+    gemini_instructions = format_gemini_zip_instructions(
+        recipe,
+        stages,
+        narration,
+        base_room_filename=base_copy_name,
+    )
+    gemini_file = out_dir / MANUAL_GEMINI_INSTRUCTIONS_FILENAME
+    gemini_file.write_text(gemini_instructions, encoding="utf-8")
+
     step_summary = os.environ.get("GITHUB_STEP_SUMMARY", "").strip()
     if step_summary:
         try:
@@ -787,7 +857,8 @@ def write_manual_recipe_pack(
             with open(step_summary, "a", encoding="utf-8") as sf:
                 sf.write(f"## Manual Makeover Prompts — `{recipe['recipe_code']}`\n\n")
                 sf.write(f"- **Room:** {recipe['room']['room_type']} (`image_id={recipe['image_id']}`)\n")
-                sf.write(f"- **Image to upload into Gemini for Stage 0:** `{rel_room}` (also embedded inside **`{MANUAL_HTML_FILENAME}`** and included as `{base_copy_name}`)\n")
+                sf.write(f"- **ZIP auto-instructions:** **`{MANUAL_GEMINI_INSTRUCTIONS_FILENAME}`** (sorts first inside the zip so Gemini knows what to do right away)\n")
+                sf.write(f"- **Image to upload for Stage 0:** `{rel_room}` (included as `{base_copy_name}` inside the zip and embedded in `{MANUAL_HTML_FILENAME}`)\n")
                 if repo:
                     blob_url = f"{server}/{repo}/blob/{ref_name}/{rel_room}"
                     raw_url = f"{blob_url}?raw=true"
@@ -796,11 +867,12 @@ def write_manual_recipe_pack(
                     sf.write(f"![Base room {recipe['image_id']}: {recipe['room']['room_type']}]({raw_url})\n\n")
                 else:
                     sf.write(f"- **Script source:** `{script_source}`\n\n")
-                sf.write("### Easiest Next Steps\n")
-                sf.write(f"1. Download `manual-prompts-pack` below, unzip it, and **open `{MANUAL_HTML_FILENAME}`** — it has your base photo, checkboxes, and one-tap **Copy Prompt** buttons (ignore `PROMPTS.txt` and `recipe.json` while creating images).\n")
-                sf.write(f"2. Follow cards **Stage 0 → Stage {FINAL_STAGE_INDEX}** in Gemini web and save each image as `stage_0.png` through `stage_{FINAL_STAGE_INDEX}.png`.\n")
-                sf.write(f"3. Upload `stage_0.png` through `stage_{FINAL_STAGE_INDEX}.png` plus **`recipe.json`** (as-is, do not edit) into **`manual_stages/`** in this repo.\n")
+                sf.write("### Easiest Next Steps (Send Whole ZIP to Gemini)\n")
+                sf.write("1. Download **`manual-prompts-pack`** below and upload the **entire `.zip` file straight into Gemini** (no unzipping or copying needed!).\n")
+                sf.write(f"2. If Gemini asks what to do, reply with one line: **`Follow {MANUAL_GEMINI_INSTRUCTIONS_FILENAME}`** — then reply **`next`** after each image until all {STAGE_COUNT} stages are generated.\n")
+                sf.write(f"3. Save the images as `stage_0.png` through `stage_{FINAL_STAGE_INDEX}.png`, upload them plus **`recipe.json`** (as-is, do not edit) into **`manual_stages/`** in this repo.\n")
                 sf.write("4. Open **Actions → Daily Room Makeover Short → Run workflow** to stitch the final 9:16 video with Kokoro voiceover.\n\n")
+                sf.write(f"> Prefer doing it step by step yourself? Unzip and open **`{MANUAL_HTML_FILENAME}`** for one-tap Copy buttons and checkboxes.\n\n")
                 sf.write("<details><summary>Raw text backup (optional)</summary>\n\n```text\n" + cheatsheet + "\n```\n\n</details>\n")
         except OSError:
             pass
@@ -835,6 +907,7 @@ def _cli() -> int:
         preferred_image_id=args.image_id,
         use_gemini=not args.no_gemini,
     )
+    print(f"Created Gemini brief:  {Path(args.output_dir) / MANUAL_GEMINI_INSTRUCTIONS_FILENAME}")
     print(f"Created easy guide:    {Path(args.output_dir) / MANUAL_HTML_FILENAME}")
     print(f"Created manual recipe: {recipe_file}")
     print(f"Created prompt sheet:  {prompts_file}")

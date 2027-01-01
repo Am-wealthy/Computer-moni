@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 
 from prepare_manual_recipe import (
+    MANUAL_GEMINI_INSTRUCTIONS_FILENAME,
     MANUAL_HTML_FILENAME,
     MANUAL_PROMPTS_FILENAME,
     MANUAL_RECIPE_FILENAME,
@@ -46,6 +47,17 @@ class TestManualRecipe(unittest.TestCase):
             for idx in range(8):
                 self.assertIn(f"stage_{idx}.png", html_text)
             self.assertIn("Daily Room Makeover Short", html_text)
+
+            gemini_file = manual_dir / MANUAL_GEMINI_INSTRUCTIONS_FILENAME
+            self.assertTrue(gemini_file.is_file())
+            gemini_text = gemini_file.read_text(encoding="utf-8")
+            self.assertIn("INSTRUCTIONS FOR GEMINI", gemini_text)
+            self.assertIn("base_room.", gemini_text)
+            self.assertIn("STAGE 0/7", gemini_text)
+            self.assertIn("STAGE 7/7", gemini_text)
+            self.assertIn("IGNORE", gemini_text)
+            for idx in range(8):
+                self.assertIn(f"stage_{idx}.png", gemini_text)
 
             loaded = load_manual_recipe_bundle(manual_dir=manual_dir)
             self.assertIsNotNone(loaded)

@@ -56,8 +56,9 @@ jobs:
         with:
           name: manual-prompts-pack
           path: |
-            manual_stages/OPEN_ME.html
+            manual_stages/00_READ_ME_FIRST_FOR_GEMINI.txt
             manual_stages/base_room.*
             manual_stages/recipe.json
+            manual_stages/OPEN_ME.html
             manual_stages/PROMPTS.txt
           retention-days: 14
