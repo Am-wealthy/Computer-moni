@@ -22,7 +22,10 @@ save it as manual_stages/recipe.json, and drop your 4 stage images into manual_s
 from __future__ import annotations
 
 import argparse
+import base64
+import html
 import json
+import mimetypes
 import sys
 from pathlib import Path
 from typing import Any
@@ -46,6 +49,7 @@ from room_library import ASSETS_DIR
 DEFAULT_MANUAL_DIR = Path("manual_stages")
 MANUAL_RECIPE_FILENAME = "recipe.json"
 MANUAL_PROMPTS_FILENAME = "PROMPTS.txt"
+MANUAL_HTML_FILENAME = "OPEN_ME.html"
 IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".webp")
 
 
@@ -210,6 +214,478 @@ def format_prompts_cheatsheet(
     return "\n".join(lines)
 
 
+def _encode_image_data_uri(image_path: Path | None) -> str | None:
+    if image_path is None or not image_path.is_file():
+        return None
+    try:
+        mime, _ = mimetypes.guess_type(str(image_path))
+        if not mime or not mime.startswith("image/"):
+            mime = "image/jpeg"
+        b64 = base64.b64encode(image_path.read_bytes()).decode("ascii")
+        return f"data:{mime};base64,{b64}"
+    except OSError:
+        return None
+
+
+def format_html_guide(
+    recipe: dict[str, Any],
+    stages: list[dict[str, Any]],
+    narration: dict[str, str],
+    base_room_path: Path | None = None,
+    manual_dir: str | Path = DEFAULT_MANUAL_DIR,
+) -> str:
+    """Create a self-contained, phone-friendly visual checklist HTML guide (OPEN_ME.html)."""
+    out_dir = Path(manual_dir)
+    esc = html.escape
+    recipe_code = str(recipe["recipe_code"])
+    room_type = str(recipe["room"]["room_type"])
+    image_id = int(recipe["image_id"])
+
+    resolved_base = base_room_path
+    if resolved_base is None or not resolved_base.is_file():
+        fallback_path = Path(str(recipe["room"]["path"]))
+        resolved_base = fallback_path if fallback_path.is_file() else None
+
+    base_filename = resolved_base.name if resolved_base is not None else "base_room.jpg"
+    data_uri = _encode_image_data_uri(resolved_base)
+
+    if data_uri:
+        base_preview_html = (
+            f'<div class="base-photo-wrap">'
+            f'<img src="{data_uri}" alt="{esc(room_type)}" class="base-photo" />'
+            f'<div class="base-photo-actions">'
+            f'<span class="base-caption">Start with this room photo (<strong>{esc(base_filename)}</strong>)</span>'
+            f'<a class="btn-secondary" href="{data_uri}" download="{esc(base_filename)}">Save Base Photo</a>'
+            f"</div></div>"
+        )
+    else:
+        base_preview_html = (
+            f'<div class="base-photo-missing">'
+            f"Start with your base photo: <strong>{esc(base_filename)}</strong> "
+            f"(located in <code>{esc(str(recipe['room']['path']))}</code>)."
+            f"</div>"
+        )
+
+    cards_html: list[str] = []
+    for st in stages:
+        s_num = int(st["stage"])
+        step_idx = s_num + 1
+        upload_name = base_filename if s_num == 0 else f"stage_{s_num - 1}.png"
+        save_name = f"stage_{s_num}.png"
+        full_prompt = f"{st['positive']}\nAvoid: {st['negative']}"
+        vo_text = narration.get(st["key"], "")
+        cards_html.append(
+            f'<article class="card" data-stage="{s_num}">'
+            f'<div class="card-top">'
+            f'<div>'
+            f'<div class="step-kicker">STEP {step_idx} OF {STAGE_COUNT} · STAGE {s_num}/{FINAL_STAGE_INDEX}</div>'
+            f'<h2 class="card-title">{esc(str(st["title"]))}</h2>'
+            f'<div class="card-sub">{esc(str(st["action_type"]))}</div>'
+            f"</div>"
+            f'<label class="done-toggle">'
+            f'<input type="checkbox" class="stage-check" data-stage="{s_num}" />'
+            f'<span>Done</span>'
+            f"</label>"
+            f"</div>"
+            f'<div class="io-row">'
+            f'<div class="io-chip io-upload"><span class="io-label">Upload into Gemini</span><strong>{esc(upload_name)}</strong></div>'
+            f'<span class="io-arrow" aria-hidden="true">→</span>'
+            f'<div class="io-chip io-save"><span class="io-label">Save result as</span><strong>{esc(save_name)}</strong></div>'
+            f"</div>"
+            f'<div class="voiceover"><span class="vo-label">Voiceover:</span> {esc(vo_text)}</div>'
+            f'<pre class="prompt-text">{esc(full_prompt)}</pre>'
+            f'<button type="button" class="btn-copy" data-stage="{s_num}">Copy Prompt</button>'
+            f"</article>"
+        )
+
+    pool_summary = (
+        f"A: {recipe['pool_a']['name']} · B: {recipe['pool_b']['name']} · "
+        f"C: {recipe['pool_c']['name']} · D: {recipe['pool_d']['name']} · "
+        f"E: {recipe['pool_e']['name']}"
+    )
+    storage_key_json = json.dumps(f"framestage_manual_done_{recipe_code}")
+
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Makeover Guide — {esc(recipe_code)}</title>
+  <style>
+    :root {{
+      --bg: #0f1014;
+      --surface: #171921;
+      --surface-2: #1f222c;
+      --border: #2c3140;
+      --text: #f3f4f6;
+      --muted: #a1a7b5;
+      --accent: #f5b942;
+      --accent-ink: #111318;
+      --ok: #34d399;
+      --ok-bg: rgba(52, 211, 153, 0.12);
+    }}
+    * {{ box-sizing: border-box; }}
+    body {{
+      margin: 0;
+      padding: 20px 14px 56px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      line-height: 1.5;
+    }}
+    .wrap {{ max-width: 720px; margin: 0 auto; }}
+    .header {{
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 20px;
+      margin-bottom: 14px;
+    }}
+    .code {{
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+      color: var(--accent);
+      letter-spacing: 0.06em;
+      margin-bottom: 4px;
+    }}
+    h1 {{ margin: 0 0 6px; font-size: 24px; line-height: 1.2; }}
+    .meta {{ color: var(--muted); font-size: 13px; margin: 0; }}
+    .pools {{
+      margin-top: 12px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+      font-size: 12px;
+      color: var(--muted);
+    }}
+    .howto {{
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px 16px;
+      margin-bottom: 14px;
+      font-size: 14px;
+    }}
+    .howto strong {{ color: var(--accent); }}
+    .howto ol {{ margin: 6px 0 0; padding-left: 20px; }}
+    .howto li {{ margin-bottom: 4px; }}
+    .base-photo-wrap {{
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      overflow: hidden;
+      margin-bottom: 14px;
+    }}
+    .base-photo {{ display: block; width: 100%; max-height: 360px; object-fit: cover; background: #000; }}
+    .base-photo-actions {{
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 12px 14px;
+    }}
+    .base-caption {{ font-size: 13px; color: var(--muted); }}
+    .base-caption strong {{ color: var(--text); }}
+    .base-photo-missing {{
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px;
+      margin-bottom: 14px;
+      font-size: 13px;
+      color: var(--muted);
+    }}
+    .progress-bar-wrap {{
+      position: sticky;
+      top: 8px;
+      z-index: 10;
+      background: rgba(23, 25, 33, 0.96);
+      backdrop-filter: blur(8px);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px 14px;
+      margin-bottom: 16px;
+    }}
+    .progress-top {{
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 13px;
+      font-weight: 600;
+      margin-bottom: 6px;
+    }}
+    .progress-track {{
+      height: 8px;
+      border-radius: 999px;
+      background: #252936;
+      overflow: hidden;
+    }}
+    .progress-fill {{
+      height: 100%;
+      width: 0%;
+      background: var(--ok);
+      transition: width 0.2s ease;
+    }}
+    .card {{
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px;
+      margin-bottom: 14px;
+      transition: opacity 0.2s ease, border-color 0.2s ease;
+    }}
+    .card.is-done {{
+      opacity: 0.68;
+      border-color: rgba(52, 211, 153, 0.45);
+    }}
+    .card-top {{
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 12px;
+      margin-bottom: 12px;
+    }}
+    .step-kicker {{
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px;
+      color: var(--accent);
+      letter-spacing: 0.04em;
+    }}
+    .card-title {{ margin: 2px 0 0; font-size: 19px; line-height: 1.25; }}
+    .card-sub {{ font-size: 12px; color: var(--muted); }}
+    .done-toggle {{
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 6px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      user-select: none;
+      flex-shrink: 0;
+    }}
+    .done-toggle input {{ width: 16px; height: 16px; accent-color: var(--ok); cursor: pointer; }}
+    .io-row {{
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 12px;
+      flex-wrap: wrap;
+    }}
+    .io-chip {{
+      flex: 1 1 170px;
+      border-radius: 9px;
+      padding: 8px 11px;
+      font-size: 13px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+    }}
+    .io-save {{ border-color: rgba(245, 185, 66, 0.45); }}
+    .io-label {{
+      display: block;
+      font-size: 11px;
+      color: var(--muted);
+      margin-bottom: 1px;
+    }}
+    .io-arrow {{ color: var(--muted); font-weight: 700; }}
+    .voiceover {{
+      font-size: 13px;
+      color: #d8dce6;
+      margin-bottom: 10px;
+      padding: 8px 10px;
+      border-left: 3px solid var(--accent);
+      background: rgba(245, 185, 66, 0.06);
+      border-radius: 0 8px 8px 0;
+    }}
+    .vo-label {{ font-weight: 700; color: var(--accent); }}
+    .prompt-text {{
+      margin: 0 0 12px;
+      padding: 12px;
+      border-radius: 10px;
+      background: #0b0c10;
+      border: 1px solid #262a36;
+      color: #e5e7eb;
+      font-family: inherit;
+      font-size: 13px;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }}
+    .btn-copy {{
+      width: 100%;
+      border: 0;
+      border-radius: 10px;
+      padding: 12px 16px;
+      background: var(--accent);
+      color: var(--accent-ink);
+      font-size: 15px;
+      font-weight: 700;
+      cursor: pointer;
+    }}
+    .btn-copy:hover {{ filter: brightness(1.06); }}
+    .btn-copy.copied {{ background: var(--ok); color: #052e16; }}
+    .btn-secondary {{
+      display: inline-block;
+      text-decoration: none;
+      padding: 8px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--accent);
+      color: var(--accent);
+      font-size: 13px;
+      font-weight: 600;
+    }}
+    .final-box {{
+      background: var(--ok-bg);
+      border: 1px solid rgba(52, 211, 153, 0.45);
+      border-radius: 14px;
+      padding: 18px;
+      margin-top: 20px;
+      font-size: 14px;
+    }}
+    .final-box h2 {{ margin: 0 0 8px; font-size: 18px; color: var(--ok); }}
+    .final-box ul {{ margin: 8px 0 12px; padding-left: 20px; }}
+    .final-box code {{
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      background: rgba(0, 0, 0, 0.35);
+      padding: 2px 5px;
+      border-radius: 5px;
+      font-size: 12.5px;
+    }}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="header">
+      <div class="code">{esc(recipe_code)}</div>
+      <h1>{esc(room_type)}</h1>
+      <p class="meta">Easy Makeover Checklist · Room ID #{image_id} · {STAGE_COUNT} Sequential Images (0–{FINAL_STAGE_INDEX})</p>
+      <div class="pools">{esc(pool_summary)}</div>
+    </header>
+
+    <section class="howto">
+      <strong>Super Simple — Just Ignore <code>PROMPTS.txt</code> &amp; <code>recipe.json</code>!</strong>
+      <ol>
+        <li>Open Gemini (or your image editor) in another tab.</li>
+        <li>Go card by card below: upload the image shown, tap <strong>Copy Prompt</strong>, paste it in, and save the result with the exact name shown.</li>
+        <li>Tick <strong>Done</strong> on each card so you never lose your spot.</li>
+      </ol>
+    </section>
+
+    {base_preview_html}
+
+    <div class="progress-bar-wrap">
+      <div class="progress-top">
+        <span>Your Progress</span>
+        <span id="progress-label">0 / {STAGE_COUNT} done</span>
+      </div>
+      <div class="progress-track"><div class="progress-fill" id="progress-fill"></div></div>
+    </div>
+
+    {''.join(cards_html)}
+
+    <section class="final-box">
+      <h2>Final Step: When All {STAGE_COUNT} Images Are Done</h2>
+      <p>Upload these exact files into the <code>{esc(str(out_dir))}/</code> folder in your GitHub repo:</p>
+      <ul>
+        <li><code>stage_0.png</code> through <code>stage_{FINAL_STAGE_INDEX}.png</code> (your {STAGE_COUNT} finished images)</li>
+        <li><code>recipe.json</code> — <em>don't open or edit this file, just upload it as-is alongside your {STAGE_COUNT} images!</em></li>
+      </ul>
+      <p>Then open GitHub → <strong>Actions → Daily Room Makeover Short → Run workflow</strong> to stitch your final 9:16 video with Kokoro voiceover.</p>
+    </section>
+  </div>
+
+  <script>
+    (function () {{
+      var STORAGE_KEY = {storage_key_json};
+      var TOTAL = {STAGE_COUNT};
+      var saved = {{}};
+      try {{
+        saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{{}}") || {{}};
+      }} catch (e) {{
+        saved = {{}};
+      }}
+
+      function updateProgress() {{
+        var doneCount = 0;
+        var checks = document.querySelectorAll(".stage-check");
+        for (var i = 0; i < checks.length; i++) {{
+          var cb = checks[i];
+          var card = cb.closest(".card");
+          if (cb.checked) {{
+            doneCount++;
+            if (card) card.classList.add("is-done");
+          }} else if (card) {{
+            card.classList.remove("is-done");
+          }}
+        }}
+        var label = document.getElementById("progress-label");
+        var fill = document.getElementById("progress-fill");
+        if (label) label.textContent = doneCount + " / " + TOTAL + " done";
+        if (fill) fill.style.width = Math.round((doneCount / TOTAL) * 100) + "%";
+      }}
+
+      var checks = document.querySelectorAll(".stage-check");
+      for (var i = 0; i < checks.length; i++) {{
+        var cb = checks[i];
+        var key = String(cb.getAttribute("data-stage"));
+        cb.checked = Boolean(saved[key]);
+        cb.addEventListener("change", function (ev) {{
+          var target = ev.currentTarget;
+          var k = String(target.getAttribute("data-stage"));
+          saved[k] = target.checked;
+          try {{ localStorage.setItem(STORAGE_KEY, JSON.stringify(saved)); }} catch (e) {{}}
+          updateProgress();
+        }});
+      }}
+      updateProgress();
+
+      function fallbackCopy(text) {{
+        var ta = document.createElement("textarea");
+        ta.value = text;
+        ta.setAttribute("readonly", "");
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        try {{ document.execCommand("copy"); }} catch (e) {{}}
+        document.body.removeChild(ta);
+      }}
+
+      var buttons = document.querySelectorAll(".btn-copy");
+      for (var j = 0; j < buttons.length; j++) {{
+        buttons[j].addEventListener("click", function (ev) {{
+          var btn = ev.currentTarget;
+          var card = btn.closest(".card");
+          var pre = card ? card.querySelector(".prompt-text") : null;
+          var text = pre ? pre.textContent || "" : "";
+          var finish = function () {{
+            btn.classList.add("copied");
+            btn.textContent = "Copied!";
+            setTimeout(function () {{
+              btn.classList.remove("copied");
+              btn.textContent = "Copy Prompt";
+            }}, 1800);
+          }};
+          if (navigator.clipboard && navigator.clipboard.writeText) {{
+            navigator.clipboard.writeText(text).then(finish).catch(function () {{
+              fallbackCopy(text);
+              finish();
+            }});
+          }} else {{
+            fallbackCopy(text);
+            finish();
+          }}
+        }});
+      }}
+    }})();
+  </script>
+</body>
+</html>
+"""
+
+
 def _generate_script_with_gemini_if_available(recipe: dict[str, Any]) -> tuple[dict[str, str], str]:
     """Use active GEMINI_API_KEY to write the 4-part script when available."""
     import os
@@ -291,6 +767,16 @@ def write_manual_recipe_pack(
     prompts_file = out_dir / MANUAL_PROMPTS_FILENAME
     prompts_file.write_text(cheatsheet, encoding="utf-8")
 
+    html_guide = format_html_guide(
+        recipe,
+        stages,
+        narration,
+        base_room_path=base_copy_path if base_copy_path.is_file() else src_room_path,
+        manual_dir=out_dir,
+    )
+    html_file = out_dir / MANUAL_HTML_FILENAME
+    html_file.write_text(html_guide, encoding="utf-8")
+
     step_summary = os.environ.get("GITHUB_STEP_SUMMARY", "").strip()
     if step_summary:
         try:
@@ -301,7 +787,7 @@ def write_manual_recipe_pack(
             with open(step_summary, "a", encoding="utf-8") as sf:
                 sf.write(f"## Manual Makeover Prompts — `{recipe['recipe_code']}`\n\n")
                 sf.write(f"- **Room:** {recipe['room']['room_type']} (`image_id={recipe['image_id']}`)\n")
-                sf.write(f"- **Image to upload into Gemini for Stage 0:** `{rel_room}` (also included in artifact as `{base_copy_name}`)\n")
+                sf.write(f"- **Image to upload into Gemini for Stage 0:** `{rel_room}` (also embedded inside **`{MANUAL_HTML_FILENAME}`** and included as `{base_copy_name}`)\n")
                 if repo:
                     blob_url = f"{server}/{repo}/blob/{ref_name}/{rel_room}"
                     raw_url = f"{blob_url}?raw=true"
@@ -310,12 +796,12 @@ def write_manual_recipe_pack(
                     sf.write(f"![Base room {recipe['image_id']}: {recipe['room']['room_type']}]({raw_url})\n\n")
                 else:
                     sf.write(f"- **Script source:** `{script_source}`\n\n")
-                sf.write("```text\n" + cheatsheet + "\n```\n\n")
-                sf.write("### Next Steps\n")
-                sf.write(f"1. Download `manual-prompts-pack` below (contains `{base_copy_name}`, `PROMPTS.txt`, and `recipe.json`) or save the image shown above.\n")
-                sf.write(f"2. Open Gemini web, upload `{base_copy_name}` for **Stage 0**, then feed each previous result into **Stage 1 → Stage {FINAL_STAGE_INDEX}**.\n")
-                sf.write(f"3. Upload `stage_0.png` through `stage_{FINAL_STAGE_INDEX}.png` and `recipe.json` into **`manual_stages/`** in this repo.\n")
-                sf.write("4. Open **Actions → Daily Room Makeover Short → Run workflow** to stitch the final 9:16 video with Kokoro voiceover.\n")
+                sf.write("### Easiest Next Steps\n")
+                sf.write(f"1. Download `manual-prompts-pack` below, unzip it, and **open `{MANUAL_HTML_FILENAME}`** — it has your base photo, checkboxes, and one-tap **Copy Prompt** buttons (ignore `PROMPTS.txt` and `recipe.json` while creating images).\n")
+                sf.write(f"2. Follow cards **Stage 0 → Stage {FINAL_STAGE_INDEX}** in Gemini web and save each image as `stage_0.png` through `stage_{FINAL_STAGE_INDEX}.png`.\n")
+                sf.write(f"3. Upload `stage_0.png` through `stage_{FINAL_STAGE_INDEX}.png` plus **`recipe.json`** (as-is, do not edit) into **`manual_stages/`** in this repo.\n")
+                sf.write("4. Open **Actions → Daily Room Makeover Short → Run workflow** to stitch the final 9:16 video with Kokoro voiceover.\n\n")
+                sf.write("<details><summary>Raw text backup (optional)</summary>\n\n```text\n" + cheatsheet + "\n```\n\n</details>\n")
         except OSError:
             pass
 
@@ -349,6 +835,7 @@ def _cli() -> int:
         preferred_image_id=args.image_id,
         use_gemini=not args.no_gemini,
     )
+    print(f"Created easy guide:    {Path(args.output_dir) / MANUAL_HTML_FILENAME}")
     print(f"Created manual recipe: {recipe_file}")
     print(f"Created prompt sheet:  {prompts_file}")
     print("\n" + prompts_file.read_text(encoding="utf-8"))

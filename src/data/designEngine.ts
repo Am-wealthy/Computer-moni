@@ -484,3 +484,248 @@ export function buildFallbackRecipeScript(recipe: DrawnRecipe): RecipeScript {
     stage_7: `Final plush pillows, greenery, and cozy glow complete this ${pa} reveal. Subscribe for the next makeover!`,
   };
 }
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+export function buildEasyHtmlGuide(
+  recipe: DrawnRecipe,
+  stages: RecipeStagePrompt[],
+  script: RecipeScript,
+): string {
+  const esc = escapeHtml;
+  const baseFilename = recipe.room.imageUrl.split('/').pop() || 'base_room.jpg';
+  const absoluteImgNote = recipe.room.imageUrl.startsWith('/')
+    ? `Use room photo <strong>${esc(baseFilename)}</strong> (Image ID #${recipe.imageId})`
+    : esc(recipe.room.roomType);
+  const poolSummary = [
+    `A: ${recipe.poolA.name}`,
+    `B: ${recipe.poolB.name}`,
+    `C: ${recipe.poolC.name}`,
+    `D: ${recipe.poolD.name}`,
+    `E: ${recipe.poolE.name}`,
+  ].join(' · ');
+
+  const cardsHtml = stages
+    .map((st) => {
+      const uploadName = st.stage === 0 ? baseFilename : `stage_${st.stage - 1}.png`;
+      const saveName = `stage_${st.stage}.png`;
+      const fullPrompt = `${st.positive}\nAvoid: ${st.negative}`;
+      return [
+        `<article class="card" data-stage="${st.stage}">`,
+        `<div class="card-top">`,
+        `<div>`,
+        `<div class="step-kicker">STEP ${st.stage + 1} OF ${RECIPE_STAGE_COUNT} · STAGE ${st.stage}/${FINAL_RECIPE_STAGE_INDEX}</div>`,
+        `<h2 class="card-title">${esc(st.title)}</h2>`,
+        `<div class="card-sub">${esc(st.actionType)}</div>`,
+        `</div>`,
+        `<label class="done-toggle"><input type="checkbox" class="stage-check" data-stage="${st.stage}" /><span>Done</span></label>`,
+        `</div>`,
+        `<div class="io-row">`,
+        `<div class="io-chip io-upload"><span class="io-label">Upload into Gemini</span><strong>${esc(uploadName)}</strong></div>`,
+        `<span class="io-arrow" aria-hidden="true">→</span>`,
+        `<div class="io-chip io-save"><span class="io-label">Save result as</span><strong>${esc(saveName)}</strong></div>`,
+        `</div>`,
+        `<div class="voiceover"><span class="vo-label">Voiceover:</span> ${esc(script[st.key])}</div>`,
+        `<pre class="prompt-text">${esc(fullPrompt)}</pre>`,
+        `<button type="button" class="btn-copy" data-stage="${st.stage}">Copy Prompt</button>`,
+        `</article>`,
+      ].join('');
+    })
+    .join('');
+
+  const storageKeyJson = JSON.stringify(`framestage_manual_done_${recipe.recipeCode}`);
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Makeover Guide — ${esc(recipe.recipeCode)}</title>
+  <style>
+    :root {
+      --bg: #0f1014;
+      --surface: #171921;
+      --surface-2: #1f222c;
+      --border: #2c3140;
+      --text: #f3f4f6;
+      --muted: #a1a7b5;
+      --accent: #f5b942;
+      --accent-ink: #111318;
+      --ok: #34d399;
+      --ok-bg: rgba(52, 211, 153, 0.12);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 20px 14px 56px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      line-height: 1.5;
+    }
+    .wrap { max-width: 720px; margin: 0 auto; }
+    .header, .card, .howto, .base-note {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 18px;
+      margin-bottom: 14px;
+    }
+    .howto { background: var(--surface-2); font-size: 14px; }
+    .howto strong { color: var(--accent); }
+    .howto ol { margin: 6px 0 0; padding-left: 20px; }
+    .code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: var(--accent); letter-spacing: 0.06em; }
+    h1 { margin: 4px 0 6px; font-size: 24px; line-height: 1.2; }
+    .meta, .pools, .base-note { color: var(--muted); font-size: 13px; margin: 0; }
+    .pools { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); font-size: 12px; }
+    .progress-bar-wrap {
+      position: sticky; top: 8px; z-index: 10;
+      background: rgba(23, 25, 33, 0.96); backdrop-filter: blur(8px);
+      border: 1px solid var(--border); border-radius: 12px; padding: 10px 14px; margin-bottom: 16px;
+    }
+    .progress-top { display: flex; justify-content: space-between; font-size: 13px; font-weight: 600; margin-bottom: 6px; }
+    .progress-track { height: 8px; border-radius: 999px; background: #252936; overflow: hidden; }
+    .progress-fill { height: 100%; width: 0%; background: var(--ok); transition: width 0.2s ease; }
+    .card.is-done { opacity: 0.68; border-color: rgba(52, 211, 153, 0.45); }
+    .card-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 12px; }
+    .step-kicker { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: var(--accent); }
+    .card-title { margin: 2px 0 0; font-size: 19px; line-height: 1.25; }
+    .card-sub { font-size: 12px; color: var(--muted); }
+    .done-toggle {
+      display: inline-flex; align-items: center; gap: 7px; padding: 6px 10px;
+      border-radius: 8px; border: 1px solid var(--border); background: var(--surface-2);
+      font-size: 13px; font-weight: 600; cursor: pointer; flex-shrink: 0;
+    }
+    .done-toggle input { width: 16px; height: 16px; accent-color: var(--ok); }
+    .io-row { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
+    .io-chip { flex: 1 1 170px; border-radius: 9px; padding: 8px 11px; font-size: 13px; border: 1px solid var(--border); background: var(--surface-2); }
+    .io-save { border-color: rgba(245, 185, 66, 0.45); }
+    .io-label { display: block; font-size: 11px; color: var(--muted); margin-bottom: 1px; }
+    .io-arrow { color: var(--muted); font-weight: 700; }
+    .voiceover {
+      font-size: 13px; color: #d8dce6; margin-bottom: 10px; padding: 8px 10px;
+      border-left: 3px solid var(--accent); background: rgba(245, 185, 66, 0.06); border-radius: 0 8px 8px 0;
+    }
+    .vo-label { font-weight: 700; color: var(--accent); }
+    .prompt-text {
+      margin: 0 0 12px; padding: 12px; border-radius: 10px; background: #0b0c10;
+      border: 1px solid #262a36; color: #e5e7eb; font-family: inherit; font-size: 13px;
+      white-space: pre-wrap; word-break: break-word;
+    }
+    .btn-copy {
+      width: 100%; border: 0; border-radius: 10px; padding: 12px 16px;
+      background: var(--accent); color: var(--accent-ink); font-size: 15px; font-weight: 700; cursor: pointer;
+    }
+    .btn-copy.copied { background: var(--ok); color: #052e16; }
+    .final-box {
+      background: var(--ok-bg); border: 1px solid rgba(52, 211, 153, 0.45);
+      border-radius: 14px; padding: 18px; margin-top: 20px; font-size: 14px;
+    }
+    .final-box h2 { margin: 0 0 8px; font-size: 18px; color: var(--ok); }
+    .final-box code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; background: rgba(0,0,0,0.35); padding: 2px 5px; border-radius: 5px; font-size: 12.5px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="header">
+      <div class="code">${esc(recipe.recipeCode)}</div>
+      <h1>${esc(recipe.room.roomType)}</h1>
+      <p class="meta">Easy Makeover Checklist · Room ID #${recipe.imageId} · ${RECIPE_STAGE_COUNT} Sequential Images (0–${FINAL_RECIPE_STAGE_INDEX})</p>
+      <div class="pools">${esc(poolSummary)}</div>
+    </header>
+    <section class="howto">
+      <strong>Super Simple — Just Go Card by Card</strong>
+      <ol>
+        <li>Open Gemini (or your image editor) in another tab.</li>
+        <li>Upload the image shown on each card, tap <strong>Copy Prompt</strong>, paste it in, and save the result with the exact filename shown.</li>
+        <li>Tick <strong>Done</strong> on each card so you never lose your spot.</li>
+      </ol>
+    </section>
+    <div class="base-note">Base photo for Stage 0: ${absoluteImgNote}</div>
+    <div class="progress-bar-wrap">
+      <div class="progress-top"><span>Your Progress</span><span id="progress-label">0 / ${RECIPE_STAGE_COUNT} done</span></div>
+      <div class="progress-track"><div class="progress-fill" id="progress-fill"></div></div>
+    </div>
+    ${cardsHtml}
+    <section class="final-box">
+      <h2>Final Step: When All ${RECIPE_STAGE_COUNT} Images Are Done</h2>
+      <p>Upload <code>stage_0.png</code> through <code>stage_${FINAL_RECIPE_STAGE_INDEX}.png</code> and your downloaded <code>recipe.json</code> (don't edit it — just upload it as-is) into <code>manual_stages/</code> in your GitHub repo.</p>
+      <p>Then open GitHub → <strong>Actions → Daily Room Makeover Short → Run workflow</strong>.</p>
+    </section>
+  </div>
+  <script>
+    (function () {
+      var STORAGE_KEY = ${storageKeyJson};
+      var TOTAL = ${RECIPE_STAGE_COUNT};
+      var saved = {};
+      try { saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}") || {}; } catch (e) { saved = {}; }
+      function updateProgress() {
+        var doneCount = 0;
+        var checks = document.querySelectorAll(".stage-check");
+        for (var i = 0; i < checks.length; i++) {
+          var cb = checks[i];
+          var card = cb.closest(".card");
+          if (cb.checked) { doneCount++; if (card) card.classList.add("is-done"); }
+          else if (card) { card.classList.remove("is-done"); }
+        }
+        var label = document.getElementById("progress-label");
+        var fill = document.getElementById("progress-fill");
+        if (label) label.textContent = doneCount + " / " + TOTAL + " done";
+        if (fill) fill.style.width = Math.round((doneCount / TOTAL) * 100) + "%";
+      }
+      var checks = document.querySelectorAll(".stage-check");
+      for (var i = 0; i < checks.length; i++) {
+        var cb = checks[i];
+        cb.checked = Boolean(saved[String(cb.getAttribute("data-stage"))]);
+        cb.addEventListener("change", function (ev) {
+          var target = ev.currentTarget;
+          saved[String(target.getAttribute("data-stage"))] = target.checked;
+          try { localStorage.setItem(STORAGE_KEY, JSON.stringify(saved)); } catch (e) {}
+          updateProgress();
+        });
+      }
+      updateProgress();
+      function fallbackCopy(text) {
+        var ta = document.createElement("textarea");
+        ta.value = text;
+        ta.setAttribute("readonly", "");
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        try { document.execCommand("copy"); } catch (e) {}
+        document.body.removeChild(ta);
+      }
+      var buttons = document.querySelectorAll(".btn-copy");
+      for (var j = 0; j < buttons.length; j++) {
+        buttons[j].addEventListener("click", function (ev) {
+          var btn = ev.currentTarget;
+          var card = btn.closest(".card");
+          var pre = card ? card.querySelector(".prompt-text") : null;
+          var text = pre ? pre.textContent || "" : "";
+          var finish = function () {
+            btn.classList.add("copied");
+            btn.textContent = "Copied!";
+            setTimeout(function () { btn.classList.remove("copied"); btn.textContent = "Copy Prompt"; }, 1800);
+          };
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).then(finish).catch(function () { fallbackCopy(text); finish(); });
+          } else {
+            fallbackCopy(text);
+            finish();
+          }
+        });
+      }
+    })();
+  </script>
+</body>
+</html>`;
+}
+

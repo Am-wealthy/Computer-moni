@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 
 from prepare_manual_recipe import (
+    MANUAL_HTML_FILENAME,
     MANUAL_PROMPTS_FILENAME,
     MANUAL_RECIPE_FILENAME,
     find_all_manual_stage_images,
@@ -36,6 +37,15 @@ class TestManualRecipe(unittest.TestCase):
             self.assertIn("STAGE 7/7", prompts_text)
             self.assertIn("stage_0.png", prompts_text)
             self.assertIn("stage_7.png", prompts_text)
+
+            html_file = manual_dir / MANUAL_HTML_FILENAME
+            self.assertTrue(html_file.is_file())
+            html_text = html_file.read_text(encoding="utf-8")
+            self.assertIn("data:image/", html_text)
+            self.assertIn("Copy Prompt", html_text)
+            for idx in range(8):
+                self.assertIn(f"stage_{idx}.png", html_text)
+            self.assertIn("Daily Room Makeover Short", html_text)
 
             loaded = load_manual_recipe_bundle(manual_dir=manual_dir)
             self.assertIsNotNone(loaded)

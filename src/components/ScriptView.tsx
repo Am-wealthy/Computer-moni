@@ -16,6 +16,7 @@ import {
 } from '../data/roomLibrary';
 import {
   TOTAL_UNIQUE_RECIPES,
+  buildEasyHtmlGuide,
   buildFallbackRecipeScript,
   buildStagePrompts,
   drawUniqueRecipe,
@@ -117,6 +118,19 @@ export function ScriptView({ project, onUpdateSceneById }: ScriptViewProps) {
     triggerBlobDownload(
       new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' }),
       `${payload.recipe_code.toLowerCase()}.json`,
+    );
+  }
+
+  function handleDownloadEasyGuide() {
+    if (!activeRecipe) return;
+    const htmlDoc = buildEasyHtmlGuide(
+      activeRecipe.recipe,
+      activeRecipe.stages,
+      activeRecipe.script,
+    );
+    triggerBlobDownload(
+      new Blob([htmlDoc], { type: 'text/html;charset=utf-8' }),
+      `${activeRecipe.recipe.recipeCode.toLowerCase()}-OPEN_ME.html`,
     );
   }
 
@@ -458,7 +472,15 @@ export function ScriptView({ project, onUpdateSceneById }: ScriptViewProps) {
                     </p>
                   </div>
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleDownloadEasyGuide}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[var(--color-accent)] text-[var(--color-accent-ink)] hover:bg-[var(--color-accent-hover)] text-xs font-semibold transition-colors"
+                  >
+                    <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                    Download Easy Guide (.html)
+                  </button>
                   <button
                     type="button"
                     onClick={handleCopyRecipeJson}
