@@ -74,7 +74,9 @@ from quality_rules import (
     compute_region_diff_score,
     compute_safe_card_placement,
     fit_wrapped_text,
+    frame_room_for_shorts,
     is_valid_image,
+    locate_change_centroid,
     render_ffmpeg_zoompan_clip,
     validate_video_file_with_ffmpeg,
 )
@@ -418,6 +420,15 @@ def cloudflare_generate_or_edit_image(
     raise RuntimeError(f"Cloudflare Workers AI image request failed: {last_err}")
 
 
+def _cap_raw_room_size(img: Image.Image, max_side: int = 1280) -> Image.Image:
+    """Keep full uncropped aspect ratio while capping resolution cleanly for AI img2img APIs."""
+    rgb = img.convert("RGB").copy()
+    w, h = rgb.size
+    if max(w, h) > max_side:
+        rgb.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
+    return rgb
+
+
 def _clean_crop_image(img: Image.Image) -> Image.Image:
     """Apply clean watermark-removing framing matching `scale=1120:-1,crop=1080:1920`."""
     with tempfile.TemporaryDirectory() as crop_tmp:
@@ -657,30 +668,38 @@ def verify_and_locate_change(
     and return dynamic (center_x_percent, center_y_percent) aligned to the actual change pixel zone.
     """
     global_diff = compute_frame_diff_score(before_img, after_img)
-    est_cx = int(FRAME_WIDTH * (fallback_x_pct / 100.0))
-    est_cy = int(FRAME_HEIGHT * (fallback_y_pct / 100.0))
-    local_diff = compute_region_diff_score(before_img, after_img, est_cx, est_cy, radius_px=200)
+    cx_pct_auto, cy_pct_auto, peak_ratio = locate_change_centroid(
+        before_img,
+        after_img,
+        fallback_x_pct=fallback_x_pct,
+        fallback_y_pct=fallback_y_pct,
+    )
+    img_w, img_h = after_img.size
+    est_cx = int(img_w * (cx_pct_auto / 100.0))
+    est_cy = int(img_h * (cy_pct_auto / 100.0))
+    local_diff = compute_region_diff_score(before_img, after_img, est_cx, est_cy, radius_px=max(80, min(img_w, img_h) // 5))
 
     # Hard pixel gate: reject near-identical output frames immediately
-    if global_diff < 0.012 and local_diff < 0.02:
+    if global_diff < 0.012 and local_diff < 0.02 and peak_ratio < 0.08:
         return (
             False,
-            fallback_x_pct,
-            fallback_y_pct,
+            cx_pct_auto,
+            cy_pct_auto,
             f"before/after frame diff too low (global={global_diff:.4f}, local={local_diff:.4f})",
         )
 
     if not gemini_api_key:
-        return True, fallback_x_pct, fallback_y_pct, f"pixel diff verified ({global_diff:.3f})"
+        return True, cx_pct_auto, cy_pct_auto, f"pixel diff centroid verified ({global_diff:.3f})"
 
     try:
         client = genai.Client(api_key=gemini_api_key)
         b_buf = io.BytesIO()
         a_buf = io.BytesIO()
-        before_img.convert("RGB").resize((540, 960), Image.Resampling.LANCZOS).save(b_buf, format="JPEG", quality=85)
-        after_img.convert("RGB").resize((540, 960), Image.Resampling.LANCZOS).save(a_buf, format="JPEG", quality=85)
+        preview_w = 640
+        preview_h = max(360, int(round(preview_w * (img_h / max(1, img_w)))))
+        before_img.convert("RGB").resize((preview_w, preview_h), Image.Resampling.LANCZOS).save(b_buf, format="JPEG", quality=85)
+        after_img.convert("RGB").resize((preview_w, preview_h), Image.Resampling.LANCZOS).save(a_buf, format="JPEG", quality=85)
 
-        min_x_pct, max_x_pct, min_y_pct, max_y_pct = _safe_zone_pct_bounds()
         check_prompt = (
             f"Compare IMAGE 1 (BEFORE) and IMAGE 2 (AFTER).\n"
             f"Requested change: '{change_name}'.\n"
@@ -688,8 +707,8 @@ def verify_and_locate_change(
             "{\n"
             '  "visible": true or false,\n'
             '  "reason": "short 1-sentence reason",\n'
-            f'  "center_x_percent": number ({min_x_pct}-{max_x_pct}),\n'
-            f'  "center_y_percent": number ({min_y_pct}-{max_y_pct})\n'
+            '  "center_x_percent": number (5-95),\n'
+            '  "center_y_percent": number (5-95)\n'
             "}\n"
             "Set `center_x_percent` and `center_y_percent` to the exact center where the new/modified change "
             "visibly appears in IMAGE 2."
@@ -710,8 +729,18 @@ def verify_and_locate_change(
                 )
                 data = json.loads(strip_json_fences((resp.text or "").strip()))
                 visible = bool(data.get("visible", True))
-                nx = clamp_float(data.get("center_x_percent"), min_x_pct + 1, max_x_pct - 1, fallback_x_pct)
-                ny = clamp_float(data.get("center_y_percent"), min_y_pct + 1, max_y_pct - 1, fallback_y_pct)
+                nx = clamp_float(data.get("center_x_percent"), 5.0, 95.0, cx_pct_auto)
+                ny = clamp_float(data.get("center_y_percent"), 5.0, 95.0, cy_pct_auto)
+                # Snap to pixel-diff centroid if vision coordinate points at an unchanged spot
+                v_diff = compute_region_diff_score(
+                    before_img,
+                    after_img,
+                    int(img_w * (nx / 100.0)),
+                    int(img_h * (ny / 100.0)),
+                    radius_px=max(60, min(img_w, img_h) // 6),
+                )
+                if v_diff < 0.015 and local_diff >= 0.025:
+                    nx, ny = cx_pct_auto, cy_pct_auto
                 reason = str(data.get("reason", "")).strip() or "visual comparison completed"
                 return visible, nx, ny, reason
             except Exception:
@@ -719,7 +748,7 @@ def verify_and_locate_change(
     except Exception as exc:
         print(f"    Vision check fallback to pixel diff ({exc}).")
 
-    return True, fallback_x_pct, fallback_y_pct, f"pixel diff verified ({global_diff:.3f})"
+    return True, cx_pct_auto, cy_pct_auto, f"pixel diff centroid verified ({global_diff:.3f})"
 
 
 def generate_item_preview(preview_prompt: str, seed: int) -> Image.Image:
@@ -756,6 +785,7 @@ def regenerate_room_with_item(
     denoising_strength: float | None = None,
     negative_prompt: str | None = None,
     enforce_lock_phrase: bool = True,
+    preserve_aspect: bool = False,
 ) -> tuple[Image.Image, float, float]:
     """Generate sequential edited frame from exact previous output and verify change rendered."""
     best_img: Image.Image | None = None
@@ -812,7 +842,12 @@ def regenerate_room_with_item(
             with Image.open(report["image_saved_to"]) as edited:
                 raw = edited.convert("RGB").copy()
 
-        candidate = _clean_crop_image(raw)
+        if preserve_aspect:
+            candidate = _cap_raw_room_size(raw)
+            if candidate.size != current_room.size:
+                candidate = ImageOps.fit(candidate, current_room.size, method=Image.Resampling.LANCZOS)
+        else:
+            candidate = _clean_crop_image(raw)
         ok, reason = is_valid_image(candidate)
         if not ok:
             print(f"    Rejecting invalid edited frame ({reason}); retrying...")
@@ -1370,17 +1405,16 @@ def plan_home_makeover_with_gemini(
     return fallback_fn()
 
 
-def _draw_step_card_overlay(
-    base_room: Image.Image,
+def _render_step_card_rgba(
     card_title: str,
     action_type: str,
     center_x_pct: float,
     center_y_pct: float,
     step_number: int,
 ) -> Image.Image:
-    """Draw a clean safe-zone pop-up badge card for each sequential makeover step."""
-    canvas = base_room.convert("RGBA").copy()
-    draw = ImageDraw.Draw(canvas, "RGBA")
+    """Render ONLY the transparent RGBA badge card + arrow + ring (clean fade-out, zero ghosting)."""
+    overlay = Image.new("RGBA", (FRAME_WIDTH, FRAME_HEIGHT), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(overlay, "RGBA")
 
     outer_r = 46
     inner_r = 11
@@ -1404,7 +1438,7 @@ def _draw_step_card_overlay(
     draw.rounded_rectangle(
         [card_x, card_y, card_x + card_w, card_y + card_h],
         radius=22,
-        fill=(14, 14, 18, 236),
+        fill=(14, 14, 18, 240),
         outline=gold,
         width=4,
     )
@@ -1461,7 +1495,44 @@ def _draw_step_card_overlay(
             outline=dark_outline,
         )
 
-    return canvas.convert("RGB")
+    return overlay
+
+
+def _draw_step_card_overlay(
+    base_room: Image.Image,
+    card_title: str,
+    action_type: str,
+    center_x_pct: float,
+    center_y_pct: float,
+    step_number: int,
+) -> Image.Image:
+    """Draw a clean safe-zone pop-up badge card for each sequential makeover step."""
+    canvas = base_room.convert("RGBA").copy()
+    overlay = _render_step_card_rgba(
+        card_title=card_title,
+        action_type=action_type,
+        center_x_pct=center_x_pct,
+        center_y_pct=center_y_pct,
+        step_number=step_number,
+    )
+    return Image.alpha_composite(canvas, overlay).convert("RGB")
+
+
+def _rgba_overlay_to_clip(overlay: Image.Image, duration: float) -> Any:
+    """Convert a transparent RGBA PIL image to a MoviePy ImageClip preserving alpha."""
+    return ImageClip(np.array(overlay.convert("RGBA")), transparent=True).set_duration(duration)
+
+
+def _map_room_pct_to_canvas_pct(
+    rx_pct: float,
+    ry_pct: float,
+    room_box: tuple[int, int, int, int],
+) -> tuple[float, float]:
+    """Map room-local percentage coordinates into the 1080x1920 Shorts canvas."""
+    rx, ry, rw, rh = room_box
+    cx_px = rx + (clamp_float(rx_pct, 2.0, 98.0, 50.0) / 100.0) * rw
+    cy_px = ry + (clamp_float(ry_pct, 2.0, 98.0, 50.0) / 100.0) * rh
+    return (cx_px / FRAME_WIDTH) * 100.0, (cy_px / FRAME_HEIGHT) * 100.0
 
 
 def _generate_recipe_script_with_gemini(
@@ -1571,9 +1642,11 @@ def build_video(
         narration = _generate_recipe_script_with_gemini(recipe, gemini_api_key)
     print(json.dumps({"recipe_code": recipe["recipe_code"], "script": narration}, indent=2))
 
-    print(f"2/6 Loading standby room photo '{room_entry['path']}' (1080x1920 clean crop)...")
+    print(f"2/6 Loading full standby room photo '{room_entry['path']}' (preserving full room framing)...")
     with Image.open(room_entry["path"]) as src_img:
-        base_room = _clean_crop_image(src_img.convert("RGB").copy())
+        raw_base_room = _cap_raw_room_size(src_img.convert("RGB").copy())
+    framed_base_room, base_room_box = frame_room_for_shorts(raw_base_room)
+    print(f"    Raw room size: {raw_base_room.size[0]}x{raw_base_room.size[1]} -> framed box on 1080x1920: {base_room_box}")
 
     opened_audio: list[AudioFileClip] = []
     opened_videos: list[Any] = []
@@ -1589,7 +1662,9 @@ def build_video(
             audio_paths, active_voice_lock = synthesize_all_voiceovers_locked(script_segments, tmp)
             print(f"    Voice Lock Active: {active_voice_lock.engine}:{active_voice_lock.voice_id}")
 
-            current_room = base_room.copy()
+            raw_current_room = raw_base_room.copy()
+            framed_current_room = framed_base_room.copy()
+            current_room_box = base_room_box
 
             for idx, stage in enumerate(stages):
                 stage_num = stage["stage"]
@@ -1603,14 +1678,19 @@ def build_video(
                 if manual_path is not None:
                     print(f"    Using manual image FIRST for Stage {stage_num}/{FINAL_STAGE_INDEX}: {manual_path}")
                     with Image.open(manual_path) as m_img:
-                        cand_img = _clean_crop_image(m_img.convert("RGB").copy())
+                        cand_img = _cap_raw_room_size(m_img.convert("RGB").copy())
                     ok_m, reason_m = is_valid_image(cand_img)
                     if not ok_m:
                         print(f"    Warning: manual image '{manual_path}' failed validation ({reason_m}); falling back to API routes.")
                         manual_path = None
                     else:
-                        updated_room = cand_img
-                        aligned_x, aligned_y = stage["target_x_pct"], stage["target_y_pct"]
+                        raw_updated_room = cand_img
+                        aligned_x, aligned_y, _peak = locate_change_centroid(
+                            raw_current_room,
+                            raw_updated_room,
+                            fallback_x_pct=stage["target_x_pct"],
+                            fallback_y_pct=stage["target_y_pct"],
+                        )
 
                 if manual_path is None and stage_num == FINAL_STAGE_INDEX:
                     # CRITICAL final-stage Visual Quality Gate: up to 2 retries (3 total attempts)
@@ -1620,7 +1700,7 @@ def build_video(
                     for retry_idx in range(3):
                         try:
                             cand_img, cx, cy = regenerate_room_with_item(
-                                current_room=current_room,
+                                current_room=raw_current_room,
                                 regenerate_prompt=active_prompt,
                                 account_id=cloudflare_account_id,
                                 api_token=cloudflare_api_token,
@@ -1633,6 +1713,7 @@ def build_video(
                                 denoising_strength=stage["denoising_strength"],
                                 negative_prompt=stage["negative"],
                                 enforce_lock_phrase=False,
+                                preserve_aspect=True,
                             )
                         except RuntimeError as retry_exc:
                             if stage_img is not None:
@@ -1652,10 +1733,10 @@ def build_video(
                             break
                         print(f"    Final stage missing {missing}; boosting emphasis and retrying...")
                         active_prompt = build_stage3_retry_prompt(stage["positive"], missing, recipe)
-                    updated_room = stage_img if stage_img is not None else current_room
+                    raw_updated_room = stage_img if stage_img is not None else raw_current_room
                 elif manual_path is None:
-                    updated_room, aligned_x, aligned_y = regenerate_room_with_item(
-                        current_room=current_room,
+                    raw_updated_room, aligned_x, aligned_y = regenerate_room_with_item(
+                        current_room=raw_current_room,
                         regenerate_prompt=stage["positive"],
                         account_id=cloudflare_account_id,
                         api_token=cloudflare_api_token,
@@ -1668,19 +1749,27 @@ def build_video(
                         denoising_strength=stage["denoising_strength"],
                         negative_prompt=stage["negative"],
                         enforce_lock_phrase=False,
+                        preserve_aspect=True,
                     )
+
+                framed_updated_room, updated_room_box = frame_room_for_shorts(raw_updated_room)
+                canvas_x_pct, canvas_y_pct = _map_room_pct_to_canvas_pct(
+                    aligned_x,
+                    aligned_y,
+                    updated_room_box,
+                )
 
                 stage_audio = AudioFileClip(audio_paths[key])
                 opened_audio.append(stage_audio)
 
                 if stage_num == 0:
-                    # Opening hook strictly at 0:00, exact audio sync
+                    # Opening hook strictly at 0:00 — show clean palette name (never internal recipe ID)
                     seg_dur = max(1.5, stage_audio.duration + 0.08)
                     hook_frame = _draw_safe_zone_banner(
-                        updated_room,
-                        kicker=recipe["recipe_code"],
+                        framed_updated_room,
+                        kicker=recipe["pool_a"]["name"].upper(),
                         headline=room_entry["video_hook_badge"],
-                        position="center",
+                        position="top" if updated_room_box[1] >= 280 else "center",
                     )
                     seg_clip = (
                         _build_animated_clip(
@@ -1697,21 +1786,21 @@ def build_video(
                 elif stage_num == FINAL_STAGE_INDEX:
                     # Hard ending trim strictly within <= 0.5s after the final spoken word!
                     seg_dur = compute_tight_end_trim(stage_audio.duration)
-                    overlay_frame = _draw_step_card_overlay(
-                        base_room=updated_room,
+                    badge_rgba = _render_step_card_rgba(
                         card_title=stage["title"],
                         action_type=stage["action_type"],
-                        center_x_pct=aligned_x,
-                        center_y_pct=aligned_y,
+                        center_x_pct=canvas_x_pct,
+                        center_y_pct=canvas_y_pct,
                         step_number=stage_num,
                     )
-                    p1_dur = max(0.8, seg_dur * 0.45)
-                    p2_dur = max(0.5, seg_dur - p1_dur)
+                    badge_dur = max(0.8, seg_dur * 0.44)
                     seg_clip = (
                         CompositeVideoClip(
                             [
-                                pil_to_clip(overlay_frame, seg_dur),
-                                pil_to_clip(updated_room, p2_dur).set_start(p1_dur).crossfadein(min(0.35, p2_dur * 0.4)),
+                                pil_to_clip(framed_updated_room, seg_dur),
+                                _rgba_overlay_to_clip(badge_rgba, badge_dur)
+                                .set_start(0.0)
+                                .crossfadeout(min(0.24, badge_dur * 0.3)),
                             ],
                             size=(FRAME_WIDTH, FRAME_HEIGHT),
                         )
@@ -1721,25 +1810,28 @@ def build_video(
                     )
                     role = "cta"
                 else:
-                    # Exact millisecond TTS audio sync with targeted callout pointer
+                    # Clean reveal: transparent badge fades OUT cleanly before the updated room fades IN (zero ghosting)
                     seg_dur = max(1.5, stage_audio.duration + 0.08)
-                    callout_frame = _draw_step_card_overlay(
-                        base_room=current_room,
+                    badge_rgba = _render_step_card_rgba(
                         card_title=stage["title"],
                         action_type=stage["action_type"],
-                        center_x_pct=aligned_x,
-                        center_y_pct=aligned_y,
+                        center_x_pct=canvas_x_pct,
+                        center_y_pct=canvas_y_pct,
                         step_number=stage_num,
                     )
-                    part1_dur = seg_dur * 0.52
-                    part2_dur = seg_dur - part1_dur
+                    badge_dur = max(0.9, seg_dur * 0.48)
+                    reveal_start = max(0.7, badge_dur - 0.14)
+                    reveal_dur = max(0.5, seg_dur - reveal_start)
                     seg_clip = (
                         CompositeVideoClip(
                             [
-                                pil_to_clip(callout_frame, seg_dur),
-                                pil_to_clip(updated_room, part2_dur)
-                                .set_start(part1_dur)
-                                .crossfadein(min(0.4, part2_dur * 0.45)),
+                                pil_to_clip(framed_current_room, seg_dur),
+                                _rgba_overlay_to_clip(badge_rgba, badge_dur)
+                                .set_start(0.0)
+                                .crossfadeout(min(0.22, badge_dur * 0.28)),
+                                pil_to_clip(framed_updated_room, reveal_dur)
+                                .set_start(reveal_start)
+                                .crossfadein(min(0.36, reveal_dur * 0.4)),
                             ],
                             size=(FRAME_WIDTH, FRAME_HEIGHT),
                         )
@@ -1757,7 +1849,9 @@ def build_video(
                         clip_duration=seg_dur,
                     )
                 )
-                current_room = updated_room
+                raw_current_room = raw_updated_room
+                framed_current_room = framed_updated_room
+                current_room_box = updated_room_box
 
             print("5/6 Validating timeline order and hard ending trim...")
             print(f"    Tight ending tail: {timeline_specs[-1].clip_duration - timeline_specs[-1].audio_duration:.2f}s (<= 0.50s)")

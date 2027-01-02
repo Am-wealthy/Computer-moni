@@ -265,6 +265,146 @@ def apply_ffmpeg_clean_crop(
     return output_path
 
 
+def frame_room_for_shorts(
+    img: Image.Image,
+    target_w: int = SHORTS_WIDTH,
+    target_h: int = SHORTS_HEIGHT,
+    landscape_aspect_threshold: float = 0.85,
+) -> tuple[Image.Image, tuple[int, int, int, int]]:
+    """Composite a room photo onto a 1080x1920 Shorts canvas WITHOUT chopping off wide rooms.
+
+    - Portrait / near-vertical images (w/h <= 0.85): full-bleed clean crop (zero bars).
+    - Square / landscape images (w/h > 0.85): render a softly blurred, darkened cover
+      backdrop matching the room colors, then place the FULL room photo crisp across the
+      full width (trimming only a tiny 2% outer margin) centered vertically inside the safe zone.
+
+    Returns ``(composited_rgb_image, (room_x, room_y, room_w, room_h))`` so pointer overlays
+    and change detectors map accurately into the visible room rectangle.
+    """
+    from PIL import ImageEnhance, ImageFilter
+
+    rgb = img.convert("RGB")
+    src_w, src_h = rgb.size
+    aspect = src_w / max(1, src_h)
+    if aspect <= landscape_aspect_threshold:
+        cropped = apply_clean_crop_pil(rgb, target_w=target_w, target_h=target_h)
+        return cropped, (0, 0, target_w, target_h)
+
+    # 1. Soft ambient backdrop from the exact same room image (no ugly black letterbox bars)
+    backdrop = apply_clean_crop_pil(rgb, target_w=target_w, target_h=target_h)
+    backdrop = backdrop.filter(ImageFilter.GaussianBlur(radius=38))
+    backdrop = ImageEnhance.Brightness(backdrop).enhance(0.42)
+    backdrop = ImageEnhance.Color(backdrop).enhance(0.85)
+    canvas = backdrop.convert("RGBA")
+
+    # 2. Trim only a tiny 2% outer border (removes thin corner watermarks without losing furniture)
+    trim_x = int(round(src_w * 0.02))
+    trim_y = int(round(src_h * 0.02))
+    if src_w - 2 * trim_x > 200 and src_h - 2 * trim_y > 150:
+        inner = rgb.crop((trim_x, trim_y, src_w - trim_x, src_h - trim_y))
+    else:
+        inner = rgb
+
+    iw, ih = inner.size
+    # Fit full room across the entire target width; clamp height if square/tall
+    max_room_h = int(target_h * 0.68)
+    scale = min(target_w / max(1, iw), max_room_h / max(1, ih))
+    room_w = max(1, int(round(iw * scale)))
+    room_h = max(1, int(round(ih * scale)))
+    fitted = inner.resize((room_w, room_h), Image.Resampling.LANCZOS)
+
+    room_x = (target_w - room_w) // 2
+    # Place full room cleanly below the top safe-zone hook banner (y ~ 706..1290 for 16:9)
+    visual_center_y = int(target_h * 0.52)
+    room_y = max(SAFE_Y_MIN // 2, min(target_h - room_h - 180, visual_center_y - room_h // 2))
+
+    # Subtle ambient drop shadow + crisp 2px hairline separator
+    shadow_layer = Image.new("RGBA", (target_w, target_h), (0, 0, 0, 0))
+    shadow_draw = ImageDraw.Draw(shadow_layer, "RGBA")
+    shadow_draw.rectangle(
+        [room_x - 4, room_y + 10, room_x + room_w + 4, room_y + room_h + 26],
+        fill=(0, 0, 0, 120),
+    )
+    shadow_layer = shadow_layer.filter(ImageFilter.GaussianBlur(radius=18))
+    canvas = Image.alpha_composite(canvas, shadow_layer)
+
+    canvas.paste(fitted, (room_x, room_y))
+    edge_draw = ImageDraw.Draw(canvas, "RGBA")
+    edge_draw.rectangle([room_x, room_y, room_x + room_w - 1, room_y + 1], fill=(255, 255, 255, 52))
+    edge_draw.rectangle(
+        [room_x, room_y + room_h - 2, room_x + room_w - 1, room_y + room_h - 1],
+        fill=(255, 255, 255, 52),
+    )
+
+    return canvas.convert("RGB"), (room_x, room_y, room_w, room_h)
+
+
+def locate_change_centroid(
+    before_img: Image.Image,
+    after_img: Image.Image,
+    fallback_x_pct: float = 50.0,
+    fallback_y_pct: float = 50.0,
+    region_box: tuple[int, int, int, int] | None = None,
+    min_mean_diff: float = 14.0,
+) -> tuple[float, float, float]:
+    """Return ``(cx_pct, cy_pct, peak_ratio)`` pointing at the real pixels that changed most.
+
+    If ``region_box=(rx, ry, rw, rh)`` is provided, searches within the room viewport and
+    returns percentages relative to the full ``after_img`` canvas.
+    """
+    b_rgb = before_img.convert("RGB")
+    a_rgb = after_img.convert("RGB")
+    if b_rgb.size != a_rgb.size:
+        b_rgb = b_rgb.resize(a_rgb.size, Image.Resampling.BILINEAR)
+
+    full_w, full_h = a_rgb.size
+    if region_box is not None:
+        rx, ry, rw, rh = region_box
+        rx = max(0, min(full_w - 1, int(rx)))
+        ry = max(0, min(full_h - 1, int(ry)))
+        rw = max(1, min(full_w - rx, int(rw)))
+        rh = max(1, min(full_h - ry, int(rh)))
+        b_crop = b_rgb.crop((rx, ry, rx + rw, ry + rh))
+        a_crop = a_rgb.crop((rx, ry, rx + rw, ry + rh))
+    else:
+        rx, ry, rw, rh = 0, 0, full_w, full_h
+        b_crop, a_crop = b_rgb, a_rgb
+
+    sample_w = 180
+    sample_h = max(60, int(round(sample_w * (rh / max(1, rw)))))
+    b_arr = np.asarray(b_crop.resize((sample_w, sample_h), Image.Resampling.BILINEAR), dtype=np.float32)
+    a_arr = np.asarray(a_crop.resize((sample_w, sample_h), Image.Resampling.BILINEAR), dtype=np.float32)
+
+    diff = np.mean(np.abs(a_arr - b_arr), axis=2)
+    # Ignore a thin 4% outer margin so edge crop jitter doesn't hijack the pointer
+    mx = max(2, int(sample_w * 0.04))
+    my = max(2, int(sample_h * 0.04))
+    mask_border = np.zeros_like(diff, dtype=bool)
+    mask_border[my : sample_h - my, mx : sample_w - mx] = True
+    masked_diff = diff * mask_border
+
+    peak = float(np.max(masked_diff))
+    if peak < min_mean_diff:
+        return fallback_x_pct, fallback_y_pct, 0.0
+
+    # Emphasize the strongest changed cluster (top ~15% above background noise)
+    thresh = max(min_mean_diff, float(np.percentile(masked_diff[mask_border], 85)) * 0.85)
+    weights = np.where(masked_diff >= thresh, masked_diff - thresh + 1.0, 0.0)
+    total_w = float(np.sum(weights))
+    if total_w <= 1e-3:
+        return fallback_x_pct, fallback_y_pct, float(peak / 255.0)
+
+    ys, xs = np.mgrid[0:sample_h, 0:sample_w]
+    cx_local = float(np.sum(xs * weights) / total_w) / max(1, sample_w - 1)
+    cy_local = float(np.sum(ys * weights) / total_w) / max(1, sample_h - 1)
+
+    abs_x = rx + cx_local * rw
+    abs_y = ry + cy_local * rh
+    cx_pct = round((abs_x / max(1, full_w)) * 100.0, 2)
+    cy_pct = round((abs_y / max(1, full_h)) * 100.0, 2)
+    return cx_pct, cy_pct, float(peak / 255.0)
+
+
 def render_ffmpeg_zoompan_clip(
     image_path: str,
     output_mp4: str,

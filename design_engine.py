@@ -28,31 +28,43 @@ POOL_A_PALETTES: list[dict[str, str]] = [
     {
         "code": "P1",
         "name": "Champagne & Charcoal",
+        "wall_finish": "smooth matte off-white walls",
+        "fabric_detail": "crisp white and charcoal sofa/bed cushions, throw blanket, and floor-length soft champagne window drapes",
         "detail": "Smooth matte off-white walls, crisp white and charcoal fabrics, floor-length soft champagne drapes",
     },
     {
         "code": "P2",
         "name": "Warm Japandi",
+        "wall_finish": "warm beige limewash matte walls",
+        "fabric_detail": "oatmeal linen sofa/bed cushions, textured throw blanket, and sheer ivory window curtains",
         "detail": "Warm beige limewash walls, oatmeal linen fabrics, sheer ivory curtains",
     },
     {
         "code": "P3",
         "name": "Emerald & Slate",
+        "wall_finish": "soft warm grey matte walls",
+        "fabric_detail": "cream fabrics with deep emerald green throw pillows and blanket, and light grey window drapes",
         "detail": "Soft warm grey walls, cream fabrics with deep emerald green throw pillows and blanket, light grey drapes",
     },
     {
         "code": "P4",
         "name": "Terracotta & Sand",
-        "detail": "Warm cream walls, sand-colored upholstery, burnt terracotta accent pillows and throw, beige curtains",
+        "wall_finish": "warm sand-cream matte plaster walls",
+        "fabric_detail": "sand-colored sofa/bed upholstery, burnt terracotta throw pillows and draped throw blanket, and beige window curtains",
+        "detail": "Warm sand-cream walls, sand-colored upholstery, burnt terracotta accent pillows and throw, beige curtains",
     },
     {
         "code": "P5",
         "name": "Sage & Alabaster",
+        "wall_finish": "crisp warm white matte walls",
+        "fabric_detail": "muted sage green throw pillows, cozy throw blanket, and warm alabaster linen window drapes",
         "detail": "Crisp white walls, muted sage green textiles, warm alabaster linen drapes",
     },
     {
         "code": "P6",
         "name": "Navy & Warm Taupe",
+        "wall_finish": "warm taupe matte walls",
+        "fabric_detail": "crisp white and deep navy blue throw pillows, cozy blanket, and soft cream window curtains",
         "detail": "Warm taupe walls, crisp white and deep navy blue fabrics, soft cream curtains",
     },
 ]
@@ -171,9 +183,9 @@ POOL_E_LIGHTING_DECOR: list[dict[str, str]] = [
 
 OPENING_HOOKS: list[str] = [
     "Wait until you see this {room} go from outdated to {palette} luxury.",
-    "One {room}, four fast upgrades, and a completely new {palette} glow.",
+    "One {room}, seven fast upgrades, and a completely new {palette} glow.",
     "Watch us rebuild this {room} into a cozy {palette} retreat step by step.",
-    "Can we turn this {room} into {palette} magazine perfection in four moves?",
+    "Can we turn this {room} into {palette} magazine perfection step by step?",
     "Stop scrolling—this {room} is about to get the ultimate {palette} makeover.",
     "You won't believe it's the same {room} once the {lights} turn on.",
 ]
@@ -355,6 +367,9 @@ def build_stage_prompts(recipe: dict[str, Any]) -> list[dict[str, Any]]:
     strength = float(recipe.get("denoising_strength", 0.52))
     neg = _negative_for_room(room)
 
+    wall_finish = pa.get("wall_finish", pa["detail"])
+    fabric_detail = pa.get("fabric_detail", pa["detail"])
+
     return [
         {
             "stage": 0,
@@ -362,9 +377,9 @@ def build_stage_prompts(recipe: dict[str, Any]) -> list[dict[str, Any]]:
             "title": "Clean Slate",
             "action_type": "Cleanup & Prep",
             "positive": (
-                "Keep 100% of the room's exact structure, camera angle, windows, doors, ceiling, "
+                "Keep 100% of the room's exact structure, camera angle, windows, doors, TV, ceiling, "
                 "and flooring completely unchanged. Seamlessly remove all watermarks, logos, loose "
-                "clutter, cords, and mess while preserving natural realistic lighting and textures."
+                "clutter, cords, remotes, and mess while preserving natural realistic lighting and textures."
             ),
             "negative": neg,
             "denoising_strength": round(max(0.45, min(0.50, strength)), 2),
@@ -379,14 +394,14 @@ def build_stage_prompts(recipe: dict[str, Any]) -> list[dict[str, Any]]:
             "action_type": "Wall Refresh",
             "positive": (
                 "Keep all previous stage cleanup plus the exact room architecture, window placement, "
-                "doors, ceiling layout, flooring, furniture layout, and camera angle completely unchanged. "
-                f"Repaint and smooth the walls to match the {pa['name']} palette ({pa['detail']}), "
-                "replacing any loud wallpaper or mismatched wall colors with a refined matte finish."
+                "doors, TV, ceiling layout, flooring, furniture layout, and camera angle completely unchanged. "
+                f"Repaint ONLY the wall surfaces to {wall_finish} ({pa['name']} palette) — "
+                "do NOT paint doors, furniture, TV, or ceiling. Replace any loud wallpaper or mismatched wall colors with a refined matte finish."
             ),
             "negative": neg,
             "denoising_strength": strength,
-            "target_x_pct": 30.0,
-            "target_y_pct": 35.0,
+            "target_x_pct": 50.0,
+            "target_y_pct": 38.0,
             "verify_hint": f"walls refreshed into {pa['name']} matte finish",
         },
         {
@@ -395,15 +410,16 @@ def build_stage_prompts(recipe: dict[str, Any]) -> list[dict[str, Any]]:
             "title": pa["name"],
             "action_type": "Curtains & Fabrics",
             "positive": (
-                f"Keep all previous stage transformations ({pa['name']} refreshed walls) plus the "
-                "exact room architecture, windows, doors, ceiling, flooring, and camera angle completely "
-                "unchanged. Replace the curtains, drapes, bedding, sofa cushions, and primary fabrics "
-                f"with: {pa['detail']}. Maintain realistic fabric folds and soft natural shadows."
+                f"Keep the EXACT wall paint color ({wall_finish}) from Stage 1 completely unchanged — DO NOT repaint the walls. "
+                "Keep the exact room architecture, doors, TV, ceiling, flooring, and camera angle completely unchanged. "
+                f"Upgrade fabrics with: {fabric_detail}. "
+                "STRICT PLACEMENT RULES: place throw pillows and blankets ONLY on the sofa, armchair, or bed — NEVER on TV consoles or tables. "
+                "Hang curtains ONLY on existing windows — NEVER over solid doors or blank walls."
             ),
             "negative": neg,
             "denoising_strength": strength,
-            "target_x_pct": 68.0,
-            "target_y_pct": 42.0,
+            "target_x_pct": 25.0,
+            "target_y_pct": 55.0,
             "verify_hint": f"curtains and main fabrics coordinated to {pa['name']}",
         },
         {
@@ -412,15 +428,15 @@ def build_stage_prompts(recipe: dict[str, Any]) -> list[dict[str, Any]]:
             "title": pb["name"],
             "action_type": "Furniture Upgrade",
             "positive": (
-                f"Keep all previous stage transformations ({pa['name']} walls, drapes, and fabrics) "
-                "plus the exact room architecture and camera angle completely unchanged. Replace the "
-                f"dated nightstands, side tables, coffee table, or media console with: {pb['detail']}. "
-                "Keep the bed or sofa structure and curtains completely unwarped with realistic shadows."
+                f"Keep ALL previous transformations ({wall_finish} walls and {pa['name']} fabrics/pillows) "
+                "plus the exact room architecture, doors, TV screen, and camera angle completely unchanged. "
+                f"Upgrade the coffee table, nightstands, side tables, or TV media console to: {pb['detail']}. "
+                "Keep the sofa/bed, doors, and wall-mounted TV intact and unwarped with realistic shadows."
             ),
             "negative": neg,
             "denoising_strength": strength,
-            "target_x_pct": 62.0,
-            "target_y_pct": 64.0,
+            "target_x_pct": 58.0,
+            "target_y_pct": 58.0,
             "verify_hint": f"upgraded {pb['name']} furniture piece cleanly rendered",
         },
         {
@@ -429,16 +445,16 @@ def build_stage_prompts(recipe: dict[str, Any]) -> list[dict[str, Any]]:
             "title": pc["name"],
             "action_type": "Floor Rug Layer",
             "positive": (
-                f"Keep all previous stage transformations ({pa['name']} walls/drapes/fabrics and "
-                f"{pb['name']} furniture) plus the exact room architecture and camera angle completely "
-                f"unchanged. Add a large properly sized {pc['detail']} neatly centered beneath the main "
-                "bed or seating area to ground the entire floor with realistic woven texture and shadows."
+                f"Keep ALL previous transformations ({wall_finish} walls, {pa['name']} fabrics, and "
+                f"{pb['name']} furniture) plus the exact room architecture, doors, TV, and camera angle completely "
+                f"unchanged. Lay a large properly sized {pc['detail']} neatly centered beneath the coffee table and "
+                "front legs of the sofa (or under the bed). NEVER place a tiny rug directly in front of a doorway."
             ),
             "negative": neg,
             "denoising_strength": round(min(0.58, max(0.46, strength)), 2),
-            "target_x_pct": 50.0,
-            "target_y_pct": 76.0,
-            "verify_hint": f"floor rug ({pc['name']}) clearly visible on floor",
+            "target_x_pct": 48.0,
+            "target_y_pct": 66.0,
+            "verify_hint": f"floor rug ({pc['name']}) clearly centered on the seating floor",
         },
         {
             "stage": 5,
@@ -446,16 +462,16 @@ def build_stage_prompts(recipe: dict[str, Any]) -> list[dict[str, Any]]:
             "title": pd["name"],
             "action_type": "Wall Frames & Art",
             "positive": (
-                f"Keep all previous stage transformations ({pa['name']} walls/drapes/fabrics, "
-                f"{pb['name']} furniture, and {pc['name']}) plus the exact room architecture and camera "
-                f"angle completely unchanged. Mount {pd['detail']} cleanly level and centered on the main "
-                "wall with crisp framing, balanced spacing, and realistic wall shadows."
+                f"Keep ALL previous transformations ({wall_finish} walls, {pa['name']} fabrics, "
+                f"{pb['name']} furniture, and {pc['name']}) plus the exact room architecture, doors, TV screen, "
+                f"and camera angle completely unchanged. Mount {pd['detail']} cleanly level on EMPTY wall space "
+                "(above the sofa or bare wall panel). NEVER cover, block, or replace the wall-mounted TV or doors."
             ),
             "negative": neg,
             "denoising_strength": round(min(0.58, max(0.47, strength + 0.02)), 2),
-            "target_x_pct": 50.0,
-            "target_y_pct": 30.0,
-            "verify_hint": f"wall styling ({pd['name']}) mounted cleanly on main wall",
+            "target_x_pct": 30.0,
+            "target_y_pct": 40.0,
+            "verify_hint": f"wall styling ({pd['name']}) mounted on bare wall without covering TV",
         },
         {
             "stage": 6,
@@ -463,16 +479,16 @@ def build_stage_prompts(recipe: dict[str, Any]) -> list[dict[str, Any]]:
             "title": "Glowing Lights",
             "action_type": "Fairy Lights & Lamps",
             "positive": (
-                f"Keep all previous stage transformations ({pa['name']} walls/drapes/fabrics, "
+                f"Keep ALL previous transformations ({wall_finish} walls, {pa['name']} fabrics, "
                 f"{pb['name']} furniture, {pc['name']}, and {pd['name']}) plus the exact room "
-                "architecture and camera angle completely unchanged. Install and TURN ON the signature "
-                f"lighting from: {pe['detail']}. Every lamp, sconce, pendant, and fairy wire light must "
-                "glow with warm golden evening light casting cozy realistic highlights and soft shadows."
+                "architecture, doors, TV, and camera angle completely unchanged. Install and TURN ON warm golden lighting from: "
+                f"{pe['detail']}. STRICT PLACEMENT: hang fairy lights neatly along curtains, window frames, headboard, or wall art — "
+                "NEVER wrap wires around floor speakers, TV screens, or entry doors. Every lamp and light must glow warmly."
             ),
             "negative": neg,
             "denoising_strength": round(min(0.60, max(0.50, strength + 0.04)), 2),
-            "target_x_pct": 54.0,
-            "target_y_pct": 38.0,
+            "target_x_pct": 25.0,
+            "target_y_pct": 44.0,
             "verify_hint": f"glowing lights ({pe['name']}) visibly turned on",
         },
         {
@@ -481,19 +497,19 @@ def build_stage_prompts(recipe: dict[str, Any]) -> list[dict[str, Any]]:
             "title": "Final Cozy Reveal",
             "action_type": "Styling & Reveal",
             "positive": (
-                f"Keep all previous stage transformations ({pa['name']} walls/drapes/fabrics, "
+                f"Keep ALL previous transformations ({wall_finish} walls, {pa['name']} fabrics, "
                 f"{pb['name']} furniture, {pc['name']}, {pd['name']}, and glowing {pe['name']}) plus "
-                "the exact room architecture and camera angle completely unchanged. Finish the room with "
-                "designer magazine styling: neatly arranged plush accent pillows, a draped textured throw "
-                "blanket, lush indoor greenery, aesthetic stacked books or candle tray on the table, and "
-                "balanced warm golden glow showcasing all three signature layers clearly — "
+                "the exact room architecture, doors, TV, and camera angle completely unchanged. Finish the room with "
+                "clearly visible editorial styling: lush potted indoor greenery in the corner, styled ceramic tray with "
+                "stacked books and lit candles on the coffee table (or console), neatly arranged throw pillows on the seating, "
+                "and rich golden ambient evening glow showcasing all three layers clearly — "
                 f"(1) FLOOR RUG: {pc['detail']}; (2) WALL FRAMES: {pd['detail']}; "
                 f"(3) GLOWING LIGHTS: {pe['detail']}."
             ),
             "negative": neg,
             "denoising_strength": round(min(0.56, max(0.45, strength)), 2),
             "target_x_pct": 50.0,
-            "target_y_pct": 46.0,
+            "target_y_pct": 50.0,
             "verify_hint": f"final reveal with floor rug ({pc['name']}), wall frames ({pd['name']}), and glowing lights ({pe['name']})",
         },
     ]
@@ -573,14 +589,14 @@ def get_fallback_recipe_script(recipe: dict[str, Any], rng: random.Random | None
     )
     return {
         "stage_0": hook,
-        "stage_1": f"First, we clear the clutter and refresh the walls in smooth {pa} tones.",
-        "stage_2": f"Next, we hang coordinated drapes and layer crisp {pa} fabrics.",
+        "stage_1": f"First, we refresh the walls in smooth {pa} tones.",
+        "stage_2": f"Next, we coordinate the fabrics and pillows in {pa}.",
         "stage_3": f"Then we swap the dated tables for sleek {pb} furniture.",
-        "stage_4": f"Now we anchor the entire floor with a {pc}.",
-        "stage_5": f"On the main wall, we mount the {pd} for instant balance.",
+        "stage_4": f"Now we center a {pc} beneath the main seating area.",
+        "stage_5": f"On the open wall, we mount the {pd} for instant balance.",
         "stage_6": f"Here comes the magic—we turn on the {pe}.",
         "stage_7": (
-            f"Final plush pillows, greenery, and cozy glow complete this {pa} reveal. "
+            f"Final greenery, styled tray, and cozy glow complete this {pa} reveal. "
             "Subscribe for the next makeover!"
         ),
     }

@@ -105,6 +105,22 @@ class TestDesignEngine(unittest.TestCase):
             self.assertIn(recipe["pool_e"]["name"], script["stage_6"])
             self.assertIn("subscribe", script["stage_7"].lower())
 
+    def test_hooks_and_placement_guardrails(self):
+        from design_engine import OPENING_HOOKS
+
+        for hook in OPENING_HOOKS:
+            self.assertNotIn("four", hook.lower())
+
+        with tempfile.TemporaryDirectory() as tmp:
+            recipe = draw_unique_recipe(history_path=Path(tmp) / "h.json", rng=random.Random(7))
+            stages = build_stage_prompts(recipe)
+            self.assertIn("do not repaint the walls", stages[2]["positive"].lower())
+            self.assertIn("never over solid doors", stages[2]["positive"].lower())
+            self.assertIn("never on tv consoles", stages[2]["positive"].lower())
+            self.assertIn("never place a tiny rug directly in front of a doorway", stages[4]["positive"].lower())
+            self.assertIn("never cover, block, or replace the wall-mounted tv", stages[5]["positive"].lower())
+            self.assertIn("never wrap wires around floor speakers", stages[6]["positive"].lower())
+
 
 if __name__ == "__main__":
     unittest.main()
