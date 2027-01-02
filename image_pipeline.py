@@ -81,7 +81,7 @@ class QuotaExhaustedError(RuntimeError):
     """Raised when a route's daily/billing quota is exhausted (non-retryable)."""
 
 
-_EXHAUSTED_ROUTES: set[str] = set()
+_EXHAUSTED_ROUTES: dict[str, str] = {}
 _EXHAUSTED_LOCK = threading.Lock()
 
 
@@ -96,9 +96,15 @@ def _is_route_exhausted(route_name: str) -> bool:
         return route_name in _EXHAUSTED_ROUTES
 
 
-def _mark_route_exhausted(route_name: str) -> None:
+def _get_exhausted_reason(route_name: str) -> str:
     with _EXHAUSTED_LOCK:
-        _EXHAUSTED_ROUTES.add(route_name)
+        return _EXHAUSTED_ROUTES.get(route_name, "")
+
+
+def _mark_route_exhausted(route_name: str, reason: str = "") -> None:
+    clean = " ".join(str(reason).split())[:140]
+    with _EXHAUSTED_LOCK:
+        _EXHAUSTED_ROUTES[route_name] = clean
 
 
 def ensure_lock_command(delta_prompt: str, max_length: int = 2000) -> str:
@@ -625,8 +631,8 @@ def call_cloudflare(
     output_path: str,
     config: dict[str, Any],
 ) -> str:
-    account_id = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
-    api_token = os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
+    account_id = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip().strip('"').strip("'")
+    api_token = os.environ.get("CLOUDFLARE_API_TOKEN", "").strip().strip('"').strip("'")
     if not account_id or not api_token:
         raise RuntimeError(
             "Missing CLOUDFLARE_ACCOUNT_ID or CLOUDFLARE_API_TOKEN environment variable."
@@ -715,7 +721,7 @@ def _run_gemini_image_request(
     config: dict[str, Any],
     input_img_path: str | None = None,
 ) -> str:
-    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip().strip('"').strip("'")
     if not api_key:
         raise RuntimeError("Missing GEMINI_API_KEY environment variable.")
 
@@ -758,6 +764,11 @@ def _run_gemini_image_request(
             last_err = exc
             if any(k in msg for k in ("not found", "404", "unsupported", "deprecated")):
                 continue
+            if "access_token_type_unsupported" in msg:
+                raise RuntimeError(
+                    "GEMINI_API_KEY has the wrong token type (ACCESS_TOKEN_TYPE_UNSUPPORTED): "
+                    "replace it in GitHub Secrets with a Google AI Studio API key starting with 'AIza...'."
+                ) from exc
             if _is_non_retryable_error(exc):
                 raise
     raise RuntimeError(f"All Gemini image models failed: {last_err}")
@@ -906,10 +917,11 @@ class ImageRoute:
 # Route: Pollinations /v1/images/edits (uses POLLINATIONS_API_KEY)
 # ---------------------------------------------------------------------------
 POLLINATIONS_EDIT_MODELS = (
-    "black-forest-labs/flux.1-kontext-pro",
     "black-forest-labs/flux.2-klein-4b",
     "microsoft/mai-image-2.7-flash",
+    "microsoft/mai-image-2.6-flash",
     "microsoft/mai-image-2.7",
+    "black-forest-labs/flux.1-kontext-pro",
 )
 
 
@@ -927,7 +939,7 @@ def call_pollinations_img2img(
     output_path: str,
     config: dict[str, Any],
 ) -> str:
-    api_key = os.environ.get("POLLINATIONS_API_KEY", "").strip()
+    api_key = os.environ.get("POLLINATIONS_API_KEY", "").strip().strip('"').strip("'")
     if not api_key:
         raise RuntimeError("Missing POLLINATIONS_API_KEY environment variable.")
 
@@ -1069,7 +1081,6 @@ DEFAULT_ROUTES: list[ImageRoute] = [
                 "black-forest-labs/FLUX.1-Kontext-Dev",
                 "Qwen/Qwen-Image-Edit",
                 "akhaliq/Qwen-Image-Edit-2509",
-                "fffiloni/stable-diffusion-img2img",
             ],
             "denoising_strength": DEFAULT_DENOISING_STRENGTH,
             "seed": DEFAULT_SEED,
@@ -1125,8 +1136,10 @@ def generate_image(
 
     for route in active_routes:
         if _is_route_exhausted(route.name):
-            print(f"[pipeline] Skipping '{route.name}' (marked exhausted earlier in this run).")
-            errors.append(f"{route.name}: skipped (quota exhausted earlier in run)")
+            reason = _get_exhausted_reason(route.name)
+            suffix = f" ({reason})" if reason else ""
+            print(f"[pipeline] Skipping '{route.name}' (exhausted earlier in this run{suffix}).")
+            errors.append(f"{route.name}: skipped (exhausted earlier{suffix})")
             continue
         total_attempts = 1 + max(0, route.max_retries)
         cfg = {
@@ -1163,7 +1176,7 @@ def generate_image(
                 print(json.dumps(report, indent=2))
                 return report
             except QuotaExhaustedError as exc:
-                _mark_route_exhausted(route.name)
+                _mark_route_exhausted(route.name, str(exc))
                 err_msg = f"{route.name} (attempt {attempt}): {str(exc)[:280]}"
                 errors.append(err_msg)
                 print(f"[pipeline] Quota exhausted (skipping retries): {err_msg}")
