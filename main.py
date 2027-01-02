@@ -820,11 +820,19 @@ def regenerate_room_with_item(
                 short_lines: list[str] = []
                 for err_line in report["errors"]:
                     clean = " ".join(str(err_line).split())
-                    if len(clean) > 95:
-                        clean = clean[:92] + "..."
+                    if len(clean) > 180:
+                        clean = clean[:177] + "..."
                     short_lines.append(f"  * {clean}")
+                key_flags = (
+                    f"Keys set: "
+                    f"POLLINATIONS={'yes' if bool(os.environ.get('POLLINATIONS_API_KEY', '').strip()) else 'no'}, "
+                    f"GEMINI={'yes' if bool(os.environ.get('GEMINI_API_KEY', '').strip()) else 'no'}, "
+                    f"CLOUDFLARE={'yes' if bool(account_id and api_token) else 'no'}, "
+                    f"HF_TOKEN={'yes' if bool(os.environ.get('HF_TOKEN', '').strip()) else 'no'}"
+                )
                 summary_text = (
-                    "IMAGE ROUTE REPORT (copy all 5 lines):\n" + "\n".join(short_lines)
+                    f"IMAGE ROUTE REPORT ({len(short_lines)} routes tried | {key_flags}):\n"
+                    + "\n".join(short_lines)
                 )
                 print(summary_text)
                 step_summary = os.environ.get("GITHUB_STEP_SUMMARY", "").strip()
@@ -832,6 +840,7 @@ def regenerate_room_with_item(
                     try:
                         with open(step_summary, "a", encoding="utf-8") as sf:
                             sf.write("### Image Generation Route Report\n\n")
+                            sf.write(f"{key_flags}\n\n")
                             for err_line in report["errors"]:
                                 sf.write(f"- `{str(err_line).replace(chr(10), ' ')[:260]}`\n")
                             sf.write("\n")

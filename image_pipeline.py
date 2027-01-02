@@ -909,7 +909,16 @@ POLLINATIONS_EDIT_MODELS = (
     "black-forest-labs/flux.1-kontext-pro",
     "black-forest-labs/flux.2-klein-4b",
     "microsoft/mai-image-2.7-flash",
+    "microsoft/mai-image-2.7",
 )
+
+
+def _resolve_pollinations_models(config: dict[str, Any]) -> list[str]:
+    base_models = list(config.get("models") or POLLINATIONS_EDIT_MODELS)
+    preferred = os.environ.get("POLLINATIONS_EDIT_MODEL", "").strip()
+    if preferred:
+        return [preferred] + [m for m in base_models if m != preferred]
+    return base_models
 
 
 def call_pollinations_img2img(
@@ -922,11 +931,11 @@ def call_pollinations_img2img(
     if not api_key:
         raise RuntimeError("Missing POLLINATIONS_API_KEY environment variable.")
 
-    models = list(config.get("models") or POLLINATIONS_EDIT_MODELS)
+    models = _resolve_pollinations_models(config)
     seed = int(config.get("seed", DEFAULT_SEED))
     timeout_sec = float(config.get("timeout_sec", 90))
     ref_bytes = _encode_reference_jpeg(input_img_path, max_side=1024)
-    data_uri = f"data:image/jpeg;base64,{base64.b64encode(ref_bytes).decode('ascii')}"
+    small_ref_bytes: bytes | None = None
 
     url = "https://gen.pollinations.ai/v1/images/edits"
     headers = {
@@ -935,33 +944,83 @@ def call_pollinations_img2img(
     }
 
     last_err: Exception | None = None
+    quota_failures = 0
     for model_id in models:
-        payload: dict[str, Any] = {
-            "model": model_id,
-            "prompt": prompt[:4000],
-            "image": [{"image_url": data_uri}],
-            "size": "auto",
-            "response_format": "b64_json",
-            "seed": seed,
-        }
-        try:
-            print(f"[pollinations_edit] Trying '{model_id}'...")
-            response = requests.post(url, headers=headers, json=payload, timeout=timeout_sec)
-            if response.status_code == 402:
-                last_err = RuntimeError(f"pollinations_edit:{model_id} insufficient balance (HTTP 402)")
-                print(f"[pollinations_edit] Insufficient balance on '{model_id}', trying cheaper fallback...")
-                continue
-            _check_http_error(response, f"pollinations_edit:{model_id}")
-            return _decode_and_save_response(response, output_path)
-        except (RateLimitError, QuotaExhaustedError):
-            raise
-        except Exception as exc:
-            last_err = exc
-            if _is_non_retryable_error(exc):
-                raise
-            print(f"[pollinations_edit] Skipping '{model_id}': {str(exc)[:180]}")
-            continue
+        for attempt_size in (1024, 768):
+            if attempt_size == 1024:
+                current_bytes = ref_bytes
+            else:
+                if small_ref_bytes is None:
+                    small_ref_bytes = _encode_reference_jpeg(input_img_path, max_side=768)
+                current_bytes = small_ref_bytes
+            data_uri = f"data:image/jpeg;base64,{base64.b64encode(current_bytes).decode('ascii')}"
+            payload: dict[str, Any] = {
+                "model": model_id,
+                "prompt": prompt[:4000],
+                "image": [{"image_url": data_uri}],
+                "size": "auto",
+                "response_format": "b64_json",
+                "seed": seed,
+            }
+            try:
+                label = model_id if attempt_size == 1024 else f"{model_id} (768px retry)"
+                print(f"[pollinations_edit] Trying '{label}'...")
+                response = requests.post(url, headers=headers, json=payload, timeout=timeout_sec)
+                if response.status_code in (401, 403):
+                    snippet = " ".join(response.text[:160].split())
+                    raise RuntimeError(
+                        f"pollinations_edit unauthorized (HTTP {response.status_code}): "
+                        f"check POLLINATIONS_API_KEY secret. {snippet}"
+                    )
+                if response.status_code == 402:
+                    quota_failures += 1
+                    snippet = " ".join(response.text[:140].split())
+                    last_err = RuntimeError(
+                        f"pollinations_edit:{model_id} insufficient balance (HTTP 402): {snippet}"
+                    )
+                    print(f"[pollinations_edit] Balance too low for '{model_id}', trying cheaper fallback...")
+                    break
+                if response.status_code in (400, 413) and attempt_size == 1024:
+                    snippet = " ".join(response.text[:140].split())
+                    lower_snip = snippet.lower()
+                    is_quota_400 = any(
+                        tok in lower_snip
+                        for tok in ("billing", "balance", "quota", "pollen", "credit", "daily free")
+                    )
+                    if not is_quota_400:
+                        print(
+                            f"[pollinations_edit] '{model_id}' returned HTTP {response.status_code} "
+                            f"({snippet}); retrying with 768px image..."
+                        )
+                        continue
+                if response.status_code == 429:
+                    snippet = " ".join(response.text[:140].split())
+                    last_err = RateLimitError(
+                        f"pollinations_edit:{model_id} rate limited (HTTP 429): {snippet}"
+                    )
+                    print(f"[pollinations_edit] Rate limited on '{model_id}', trying next model...")
+                    break
+                _check_http_error(response, f"pollinations_edit:{model_id}")
+                return _decode_and_save_response(response, output_path)
+            except QuotaExhaustedError as exc:
+                quota_failures += 1
+                last_err = exc
+                print(f"[pollinations_edit] Quota error on '{model_id}', trying cheaper fallback...")
+                break
+            except RateLimitError as exc:
+                last_err = exc
+                print(f"[pollinations_edit] Rate limited on '{model_id}', trying next model...")
+                break
+            except Exception as exc:
+                last_err = exc
+                msg = str(exc).lower()
+                if "unauthorized" in msg or "http 401" in msg or "http 403" in msg:
+                    raise
+                print(f"[pollinations_edit] Skipping '{model_id}': {' '.join(str(exc).split())[:180]}")
+                break
 
+    if quota_failures and quota_failures >= len(models):
+        raise QuotaExhaustedError(f"All Pollinations edit models ran out of balance: {last_err}")
     raise RuntimeError(f"All Pollinations edit models failed: {last_err}")
 
 
