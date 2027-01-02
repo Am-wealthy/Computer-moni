@@ -84,14 +84,14 @@ export function RoomsGallery({
   }
 
   return (
-    <main className="flex-1 overflow-y-auto px-6 md:px-10 py-8">
-      <div className="max-w-6xl mx-auto space-y-10">
-        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 pb-6 border-b border-[var(--color-hairline)]">
-          <div>
-            <h1 className="font-display text-3xl font-bold tracking-tight text-[var(--color-ink)]">
+    <main className="flex-1 overflow-y-auto px-4 sm:px-6 md:px-10 py-6 sm:py-8">
+      <div className="max-w-6xl mx-auto space-y-8 sm:space-y-10">
+        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 pb-5 sm:pb-6 border-b border-[var(--color-hairline)]">
+          <div className="min-w-0">
+            <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-[var(--color-ink)]">
               Room Makeover Library
             </h1>
-            <p className="text-sm text-[var(--color-ink-muted)] mt-1.5 max-w-2xl">
+            <p className="text-xs sm:text-sm text-[var(--color-ink-muted)] mt-1.5 max-w-2xl leading-relaxed">
               Open a ready-made bachelor or spinster room sequence with pre-timed pointers, or upload your own starting room to build a new YouTube episode.
             </p>
           </div>
@@ -142,16 +142,16 @@ export function RoomsGallery({
                   </div>
                 </div>
 
-                <div className="p-5 flex-1 flex flex-col justify-between gap-4">
-                  <div>
-                    <p className="text-xs text-[var(--color-ink-subtle)] capitalize">
-                      <span>{project.archetype}</span>
-                      <span className="mx-1.5" aria-hidden="true">·</span>
-                      <span className="tabular-nums">{project.scenes.length} stages</span>
-                      <span className="mx-1.5" aria-hidden="true">·</span>
-                      <span className="font-mono tabular-nums">{formatTimecode(totalSec)}</span>
+                <div className="p-4 sm:p-5 flex-1 flex flex-col justify-between gap-4">
+                  <div className="min-w-0">
+                    <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-[var(--color-ink-subtle)] capitalize">
+                      <span className="whitespace-nowrap">{project.archetype}</span>
+                      <span aria-hidden="true">·</span>
+                      <span className="tabular-nums whitespace-nowrap">{project.scenes.length} stages</span>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-mono tabular-nums whitespace-nowrap">{formatTimecode(totalSec)}</span>
                     </p>
-                    <h2 className="font-display text-xl font-semibold text-[var(--color-ink)] mt-1">
+                    <h2 className="font-display text-lg sm:text-xl font-semibold text-[var(--color-ink)] mt-1 break-words">
                       {project.title}
                     </h2>
                     <p className="text-xs text-[var(--color-ink-muted)] mt-1.5 leading-relaxed">
@@ -159,7 +159,7 @@ export function RoomsGallery({
                     </p>
                   </div>
 
-                  <div className="flex items-center justify-between gap-3 pt-3 border-t border-[var(--color-hairline)]">
+                  <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-[var(--color-hairline)]">
                     <div className="flex items-center gap-1.5" aria-label="Room palette">
                       {project.colorPalette.map((hex, idx) => (
                         <span
@@ -171,7 +171,7 @@ export function RoomsGallery({
                       ))}
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 shrink-0">
                       {projects.length > 1 && (
                         <button
                           type="button"
@@ -252,7 +252,7 @@ export function RoomsGallery({
                     placeholder="e.g. Small Studio Living Makeover"
                     value={title}
                     onChange={(e) => setTitle(e.target.value)}
-                    className="w-full px-3 py-2 rounded-md bg-[var(--color-surface)] border border-[var(--color-hairline-strong)] text-xs text-[var(--color-ink)] placeholder:text-[var(--color-ink-subtle)] focus:outline-none focus:border-[var(--color-accent)]"
+                    className="w-full px-3 py-2.5 sm:py-2 rounded-md bg-[var(--color-surface)] border border-[var(--color-hairline-strong)] text-xs text-[var(--color-ink)] placeholder:text-[var(--color-ink-subtle)] focus:outline-none focus:border-[var(--color-accent)]"
                   />
                 </div>
                 <div>
@@ -263,7 +263,7 @@ export function RoomsGallery({
                     id="new-room-type"
                     value={archetype}
                     onChange={(e) => setArchetype(e.target.value as RoomArchetype)}
-                    className="w-full px-3 py-2 rounded-md bg-[var(--color-surface)] border border-[var(--color-hairline-strong)] text-xs text-[var(--color-ink)] focus:outline-none focus:border-[var(--color-accent)]"
+                    className="w-full px-3 py-2.5 sm:py-2 rounded-md bg-[var(--color-surface)] border border-[var(--color-hairline-strong)] text-xs text-[var(--color-ink)] focus:outline-none focus:border-[var(--color-accent)]"
                   >
                     <option value="bachelor">Bachelor Apartment</option>
                     <option value="spinster">Spinster Studio</option>
@@ -283,7 +283,7 @@ export function RoomsGallery({
                   type="text"
                   value={audience}
                   onChange={(e) => setAudience(e.target.value)}
-                  className="w-full px-3 py-2 rounded-md bg-[var(--color-surface)] border border-[var(--color-hairline-strong)] text-xs text-[var(--color-ink)] focus:outline-none focus:border-[var(--color-accent)]"
+                  className="w-full px-3 py-2.5 sm:py-2 rounded-md bg-[var(--color-surface)] border border-[var(--color-hairline-strong)] text-xs text-[var(--color-ink)] focus:outline-none focus:border-[var(--color-accent)]"
                 />
               </div>
 

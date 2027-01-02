@@ -77,18 +77,18 @@ export function ExportView({ project }: ExportViewProps) {
   }
 
   return (
-    <main className="flex-1 overflow-y-auto px-6 md:px-10 py-8">
-      <div className="max-w-5xl mx-auto space-y-8">
-        <div className="pb-6 border-b border-[var(--color-hairline)]">
-          <h1 className="font-display text-3xl font-bold tracking-tight text-[var(--color-ink)]">
+    <main className="flex-1 overflow-y-auto px-4 sm:px-6 md:px-10 py-6 sm:py-8">
+      <div className="max-w-5xl mx-auto space-y-6 sm:space-y-8">
+        <div className="pb-5 sm:pb-6 border-b border-[var(--color-hairline)]">
+          <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-[var(--color-ink)]">
             Export for YouTube
           </h1>
-          <p className="text-sm text-[var(--color-ink-muted)] mt-1.5 tabular-nums">
-            <span>{project.title}</span>
-            <span className="mx-2" aria-hidden="true">·</span>
-            <span>1280 × 720 (16:9)</span>
-            <span className="mx-2" aria-hidden="true">·</span>
-            <span className="font-mono">{formatTimecode(totalSec)} runtime</span>
+          <p className="flex flex-wrap items-center gap-x-2.5 sm:gap-x-2 gap-y-0.5 text-xs sm:text-sm text-[var(--color-ink-muted)] mt-1.5 tabular-nums">
+            <span className="break-words">{project.title}</span>
+            <span className="hidden sm:inline" aria-hidden="true">·</span>
+            <span className="whitespace-nowrap">1280 × 720 (16:9)</span>
+            <span className="hidden sm:inline" aria-hidden="true">·</span>
+            <span className="font-mono whitespace-nowrap">{formatTimecode(totalSec)} runtime</span>
           </p>
         </div>
 
@@ -110,16 +110,16 @@ export function ExportView({ project }: ExportViewProps) {
                     referrerPolicy="no-referrer"
                     className="w-full h-full object-cover opacity-35"
                   />
-                  <div className="absolute inset-0 flex flex-col items-center justify-center text-center px-6">
-                    <Film className="w-9 h-9 text-[var(--color-accent)] mb-2.5" aria-hidden="true" />
-                    <p className="font-display text-lg font-semibold text-white">
+                  <div className="absolute inset-0 bg-black/45 flex flex-col items-center justify-center text-center px-4 sm:px-6">
+                    <Film className="w-7 h-7 sm:w-9 sm:h-9 text-[var(--color-accent)] mb-2 sm:mb-2.5" aria-hidden="true" />
+                    <p className="font-display text-base sm:text-lg font-semibold text-white">
                       {rendering ? progressLabel : 'Ready to render animated WebM'}
                     </p>
-                    <p className="text-xs text-white/75 mt-1 max-w-sm leading-relaxed">
+                    <p className="text-[11px] sm:text-xs text-white/85 mt-1 max-w-sm leading-relaxed">
                       Bakes your room crossfades, animated pointers, dashed leader arrows, on-screen item preview cards, and lower-third subtitles into one downloadable clip.
                     </p>
                     {rendering && (
-                      <div className="w-64 mt-4">
+                      <div className="w-full max-w-[240px] mt-4">
                         <div className="h-1.5 w-full rounded-full bg-white/15 overflow-hidden">
                           <div
                             className="h-full bg-[var(--color-accent)] transition-all duration-150"
@@ -156,7 +156,7 @@ export function ExportView({ project }: ExportViewProps) {
                   <button
                     type="button"
                     onClick={handleRenderVideo}
-                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-md bg-[var(--color-accent)] text-[var(--color-accent-ink)] hover:bg-[var(--color-accent-hover)] text-xs font-semibold transition-colors"
+                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-md bg-[var(--color-accent)] text-[var(--color-accent-ink)] hover:bg-[var(--color-accent-hover)] text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
                   >
                     <Film className="w-3.5 h-3.5" aria-hidden="true" />
                     {videoBlob ? 'Render Again' : 'Render WebM Video'}
@@ -165,7 +165,7 @@ export function ExportView({ project }: ExportViewProps) {
                   <button
                     type="button"
                     onClick={() => abortRef.current?.abort()}
-                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-md bg-red-600 text-white hover:bg-red-500 text-xs font-semibold transition-colors"
+                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-md bg-red-600 text-white hover:bg-red-500 text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
                   >
                     <Square className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
                     Cancel Render
@@ -176,7 +176,7 @@ export function ExportView({ project }: ExportViewProps) {
                   <button
                     type="button"
                     onClick={() => triggerBlobDownload(videoBlob, `${slug}-makeover.webm`)}
-                    className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-md border border-[var(--color-hairline-strong)] bg-[var(--color-surface-elevated)] text-xs font-semibold text-[var(--color-ink)] hover:border-[var(--color-accent)] transition-colors"
+                    className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-md border border-[var(--color-hairline-strong)] bg-[var(--color-surface-elevated)] text-xs font-semibold text-[var(--color-ink)] hover:border-[var(--color-accent)] transition-colors whitespace-nowrap shrink-0"
                   >
                     <Download className="w-3.5 h-3.5" aria-hidden="true" />
                     Download WebM
@@ -193,39 +193,39 @@ export function ExportView({ project }: ExportViewProps) {
                 <button
                   type="button"
                   onClick={handleDownloadScript}
-                  className="w-full flex items-center justify-between px-4 py-3 rounded-md border border-[var(--color-hairline-strong)] bg-[var(--color-surface)] hover:border-[var(--color-accent)] text-left transition-colors"
+                  className="w-full flex items-center justify-between gap-3 px-4 py-3 rounded-md border border-[var(--color-hairline-strong)] bg-[var(--color-surface)] hover:border-[var(--color-accent)] text-left transition-colors"
                 >
-                  <span className="flex items-center gap-2.5">
-                    <FileText className="w-4 h-4 text-[var(--color-ink-muted)]" aria-hidden="true" />
-                    <span>
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <FileText className="w-4 h-4 text-[var(--color-ink-muted)] shrink-0" aria-hidden="true" />
+                    <span className="min-w-0">
                       <span className="block text-xs font-semibold text-[var(--color-ink)]">
                         Voiceover Script (.txt)
                       </span>
-                      <span className="block text-[11px] text-[var(--color-ink-subtle)]">
+                      <span className="block text-[11px] text-[var(--color-ink-subtle)] leading-snug">
                         Timestamped narration, pointers, and item cues
                       </span>
                     </span>
                   </span>
-                  <Download className="w-4 h-4 text-[var(--color-ink-muted)]" aria-hidden="true" />
+                  <Download className="w-4 h-4 text-[var(--color-ink-muted)] shrink-0" aria-hidden="true" />
                 </button>
 
                 <button
                   type="button"
                   onClick={handleDownloadStoryboard}
-                  className="w-full flex items-center justify-between px-4 py-3 rounded-md border border-[var(--color-hairline-strong)] bg-[var(--color-surface)] hover:border-[var(--color-accent)] text-left transition-colors"
+                  className="w-full flex items-center justify-between gap-3 px-4 py-3 rounded-md border border-[var(--color-hairline-strong)] bg-[var(--color-surface)] hover:border-[var(--color-accent)] text-left transition-colors"
                 >
-                  <span className="flex items-center gap-2.5">
-                    <FileJson className="w-4 h-4 text-[var(--color-ink-muted)]" aria-hidden="true" />
-                    <span>
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <FileJson className="w-4 h-4 text-[var(--color-ink-muted)] shrink-0" aria-hidden="true" />
+                    <span className="min-w-0">
                       <span className="block text-xs font-semibold text-[var(--color-ink)]">
                         Project Storyboard (.json)
                       </span>
-                      <span className="block text-[11px] text-[var(--color-ink-subtle)]">
+                      <span className="block text-[11px] text-[var(--color-ink-subtle)] leading-snug">
                         Coordinates, item palettes, and timing metadata
                       </span>
                     </span>
                   </span>
-                  <Download className="w-4 h-4 text-[var(--color-ink-muted)]" aria-hidden="true" />
+                  <Download className="w-4 h-4 text-[var(--color-ink-muted)] shrink-0" aria-hidden="true" />
                 </button>
               </div>
             </div>

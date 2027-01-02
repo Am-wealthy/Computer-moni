@@ -293,26 +293,26 @@ export function ScriptView({ project, onUpdateSceneById }: ScriptViewProps) {
   }
 
   return (
-    <main className="flex-1 overflow-y-auto px-6 md:px-10 py-8">
-      <div className="max-w-4xl mx-auto space-y-8">
-        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-6 border-b border-[var(--color-hairline)]">
-          <div>
-            <h1 className="font-display text-3xl font-bold tracking-tight text-[var(--color-ink)]">
+    <main className="flex-1 overflow-y-auto px-4 sm:px-6 md:px-10 py-6 sm:py-8">
+      <div className="max-w-4xl mx-auto space-y-6 sm:space-y-8">
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 sm:pb-6 border-b border-[var(--color-hairline)]">
+          <div className="min-w-0">
+            <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-[var(--color-ink)]">
               Voiceover Script
             </h1>
-            <p className="text-sm text-[var(--color-ink-muted)] mt-1.5 tabular-nums">
-              <span>{project.title}</span>
-              <span className="mx-2" aria-hidden="true">·</span>
-              <span>{project.scenes.length} stages</span>
-              <span className="mx-2" aria-hidden="true">·</span>
-              <span className="font-mono">{formatTimecode(totalSec)} runtime</span>
+            <p className="flex flex-wrap items-center gap-x-2.5 sm:gap-x-2 gap-y-0.5 text-xs sm:text-sm text-[var(--color-ink-muted)] mt-1.5 tabular-nums">
+              <span className="break-words">{project.title}</span>
+              <span className="hidden sm:inline" aria-hidden="true">·</span>
+              <span className="whitespace-nowrap">{project.scenes.length} stages</span>
+              <span className="hidden sm:inline" aria-hidden="true">·</span>
+              <span className="font-mono whitespace-nowrap">{formatTimecode(totalSec)} runtime</span>
             </p>
           </div>
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 shrink-0">
             <button
               type="button"
               onClick={handleCopy}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md border border-[var(--color-hairline-strong)] bg-[var(--color-surface)] text-xs font-medium text-[var(--color-ink)] hover:border-white/30 transition-colors"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md border border-[var(--color-hairline-strong)] bg-[var(--color-surface)] text-xs font-medium text-[var(--color-ink)] hover:border-white/30 transition-colors whitespace-nowrap shrink-0"
             >
               {copied ? <Check className="w-3.5 h-3.5 text-[var(--color-accent)]" /> : <Copy className="w-3.5 h-3.5" />}
               {copied ? 'Copied' : 'Copy Script'}
@@ -320,7 +320,7 @@ export function ScriptView({ project, onUpdateSceneById }: ScriptViewProps) {
             <button
               type="button"
               onClick={handleDownload}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md bg-[var(--color-accent)] text-[var(--color-accent-ink)] hover:bg-[var(--color-accent-hover)] text-xs font-semibold transition-colors"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md bg-[var(--color-accent)] text-[var(--color-accent-ink)] hover:bg-[var(--color-accent-hover)] text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
             >
               <Download className="w-3.5 h-3.5" aria-hidden="true" />
               Download .txt
@@ -339,31 +339,31 @@ export function ScriptView({ project, onUpdateSceneById }: ScriptViewProps) {
 
         <section
           aria-labelledby="makeover-director-heading"
-          className="rounded-lg border border-[var(--color-hairline-strong)] bg-[var(--color-surface)] p-5 space-y-4"
+          className="rounded-lg border border-[var(--color-hairline-strong)] bg-[var(--color-surface)] p-4 sm:p-5 space-y-4"
         >
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-            <div>
+            <div className="min-w-0">
               <h2
                 id="makeover-director-heading"
                 className="font-display text-lg font-semibold text-[var(--color-ink)]"
               >
                 Makeover Design Engine
               </h2>
-              <p className="text-xs text-[var(--color-ink-muted)] mt-1">
+              <p className="flex flex-wrap items-center gap-x-2 sm:gap-x-1.5 gap-y-0.5 text-xs text-[var(--color-ink-muted)] mt-1">
                 <span>
                   {TOTAL_UNIQUE_RECIPES.toLocaleString()} unique room recipes across 10 real photos and 5 design pools.
                 </span>
-                <span className="mx-1.5" aria-hidden="true">·</span>
-                <span className="font-mono text-[var(--color-accent)] tabular-nums">
+                <span className="hidden sm:inline" aria-hidden="true">·</span>
+                <span className="font-mono text-[var(--color-accent)] tabular-nums whitespace-nowrap">
                   {usedRecipeCount.toLocaleString()} / {TOTAL_UNIQUE_RECIPES.toLocaleString()} used
                 </span>
               </p>
             </div>
-            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
               <button
                 type="button"
                 onClick={() => setSelectedLibraryId('auto')}
-                className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-md border text-xs font-medium transition-colors ${
+                className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-md border text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                   selectedLibraryId === 'auto'
                     ? 'border-[var(--color-accent)] text-[var(--color-accent)] bg-[var(--color-accent)]/10'
                     : 'border-[var(--color-hairline-strong)] text-[var(--color-ink-muted)] hover:text-[var(--color-ink)]'
@@ -375,7 +375,7 @@ export function ScriptView({ project, onUpdateSceneById }: ScriptViewProps) {
               <button
                 type="button"
                 onClick={handleSpinUniqueRecipe}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md border border-[var(--color-accent)] text-[var(--color-accent)] hover:bg-[var(--color-accent)]/10 text-xs font-semibold transition-colors"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md border border-[var(--color-accent)] text-[var(--color-accent)] hover:bg-[var(--color-accent)]/10 text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
               >
                 <Shuffle className="w-3.5 h-3.5" aria-hidden="true" />
                 Spin Unique Recipe
@@ -384,7 +384,7 @@ export function ScriptView({ project, onUpdateSceneById }: ScriptViewProps) {
                 type="button"
                 onClick={handleGenerateMakeoverPlan}
                 disabled={planBusy}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md bg-[var(--color-accent)] text-[var(--color-accent-ink)] hover:bg-[var(--color-accent-hover)] disabled:opacity-60 text-xs font-semibold transition-colors"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md bg-[var(--color-accent)] text-[var(--color-accent-ink)] hover:bg-[var(--color-accent-hover)] disabled:opacity-60 text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
               >
                 <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
                 {planBusy ? 'Planning…' : 'Generate 3-Step Plan'}
@@ -454,20 +454,20 @@ export function ScriptView({ project, onUpdateSceneById }: ScriptViewProps) {
           {activeRecipe && (
             <div className="space-y-4 pt-4 border-t border-[var(--color-hairline)]">
               <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-                <div className="flex items-start gap-3">
+                <div className="flex items-start gap-3 min-w-0">
                   <img
                     src={activeRecipe.recipe.room.imageUrl}
                     alt={activeRecipe.recipe.room.roomType}
                     className="h-14 w-20 rounded object-cover shrink-0 border border-[var(--color-hairline-strong)]"
                   />
-                  <div className="space-y-1">
+                  <div className="space-y-1 min-w-0">
                     <p className="font-mono text-xs font-semibold tracking-wider text-[var(--color-accent)]">
                       {activeRecipe.recipe.recipeCode}
                     </p>
                     <h3 className="font-display text-base font-semibold text-[var(--color-ink)]">
                       {activeRecipe.recipe.room.roomType}
                     </h3>
-                    <p className="font-mono text-[11px] text-[var(--color-ink-muted)] tabular-nums">
+                    <p className="font-mono text-[11px] text-[var(--color-ink-muted)] tabular-nums break-words">
                       Seed: {activeRecipe.recipe.seed} · Denoising: {activeRecipe.recipe.denoisingStrength} · End trim: ≤ 0.45s
                     </p>
                   </div>
@@ -476,7 +476,7 @@ export function ScriptView({ project, onUpdateSceneById }: ScriptViewProps) {
                   <button
                     type="button"
                     onClick={handleDownloadEasyGuide}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[var(--color-accent)] text-[var(--color-accent-ink)] hover:bg-[var(--color-accent-hover)] text-xs font-semibold transition-colors"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[var(--color-accent)] text-[var(--color-accent-ink)] hover:bg-[var(--color-accent-hover)] text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
                   >
                     <Download className="w-3.5 h-3.5" aria-hidden="true" />
                     Download Easy Guide (.html)
@@ -484,7 +484,7 @@ export function ScriptView({ project, onUpdateSceneById }: ScriptViewProps) {
                   <button
                     type="button"
                     onClick={handleCopyRecipeJson}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-[var(--color-hairline-strong)] text-xs font-medium text-[var(--color-ink)] hover:border-[var(--color-accent)] transition-colors"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-[var(--color-hairline-strong)] text-xs font-medium text-[var(--color-ink)] hover:border-[var(--color-accent)] transition-colors whitespace-nowrap shrink-0"
                   >
                     {recipeCopied ? (
                       <Check className="w-3.5 h-3.5 text-[var(--color-accent)]" />
@@ -496,7 +496,7 @@ export function ScriptView({ project, onUpdateSceneById }: ScriptViewProps) {
                   <button
                     type="button"
                     onClick={handleDownloadRecipeJson}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-[var(--color-hairline-strong)] text-xs font-medium text-[var(--color-ink)] hover:border-[var(--color-accent)] transition-colors"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-[var(--color-hairline-strong)] text-xs font-medium text-[var(--color-ink)] hover:border-[var(--color-accent)] transition-colors whitespace-nowrap shrink-0"
                   >
                     <Download className="w-3.5 h-3.5" aria-hidden="true" />
                     Download .json
@@ -566,23 +566,23 @@ export function ScriptView({ project, onUpdateSceneById }: ScriptViewProps) {
           {makeoverPlan && (
             <div className="space-y-4 pt-3 border-t border-[var(--color-hairline)]">
               <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-                <div className="space-y-1">
+                <div className="space-y-1 min-w-0">
                   <p className="font-mono text-[11px] uppercase tracking-wider text-[var(--color-accent)]">
                     {makeoverPlan.video_hook_badge}
                   </p>
                   <h3 className="font-display text-base font-semibold text-[var(--color-ink)]">
                     {makeoverPlan.room_type}
                   </h3>
-                  <p className="text-xs text-[var(--color-ink-muted)]">
+                  <p className="text-xs text-[var(--color-ink-muted)] break-words">
                     <span className="font-medium text-[var(--color-ink)]">Hook: </span>
                     {makeoverPlan.hook_voiceover}
                   </p>
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
                   <button
                     type="button"
                     onClick={handleCopyPlanJson}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-[var(--color-hairline-strong)] text-xs font-medium text-[var(--color-ink)] hover:border-[var(--color-accent)] transition-colors"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-[var(--color-hairline-strong)] text-xs font-medium text-[var(--color-ink)] hover:border-[var(--color-accent)] transition-colors whitespace-nowrap shrink-0"
                   >
                     {planCopied ? (
                       <Check className="w-3.5 h-3.5 text-[var(--color-accent)]" />
@@ -594,7 +594,7 @@ export function ScriptView({ project, onUpdateSceneById }: ScriptViewProps) {
                   <button
                     type="button"
                     onClick={handleDownloadPlanJson}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-[var(--color-hairline-strong)] text-xs font-medium text-[var(--color-ink)] hover:border-[var(--color-accent)] transition-colors"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-[var(--color-hairline-strong)] text-xs font-medium text-[var(--color-ink)] hover:border-[var(--color-accent)] transition-colors whitespace-nowrap shrink-0"
                   >
                     <Download className="w-3.5 h-3.5" aria-hidden="true" />
                     Download .json
@@ -659,12 +659,12 @@ export function ScriptView({ project, onUpdateSceneById }: ScriptViewProps) {
                     </h2>
                   </div>
 
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
                     <button
                       type="button"
                       onClick={() => handleDraftStage(index)}
                       disabled={busySceneId === scene.id}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-[var(--color-hairline-strong)] bg-[var(--color-surface)] text-xs font-medium text-[var(--color-ink)] hover:border-[var(--color-accent)] disabled:opacity-60 transition-colors"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-[var(--color-hairline-strong)] bg-[var(--color-surface)] text-xs font-medium text-[var(--color-ink)] hover:border-[var(--color-accent)] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
                     >
                       <Wand2 className="w-3.5 h-3.5" aria-hidden="true" />
                       {busySceneId === scene.id ? 'Drafting…' : 'Draft Lines'}
@@ -673,7 +673,7 @@ export function ScriptView({ project, onUpdateSceneById }: ScriptViewProps) {
                       type="button"
                       onClick={() => handleGenerateStageAudio(index)}
                       disabled={ttsBusyId === scene.id}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-[var(--color-hairline-strong)] bg-[var(--color-surface)] text-xs font-medium text-[var(--color-ink)] hover:border-[var(--color-accent)] disabled:opacity-60 transition-colors"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-[var(--color-hairline-strong)] bg-[var(--color-surface)] text-xs font-medium text-[var(--color-ink)] hover:border-[var(--color-accent)] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
                     >
                       <Volume2 className="w-3.5 h-3.5" aria-hidden="true" />
                       {ttsBusyId === scene.id ? 'Rendering…' : 'Generate Voice'}

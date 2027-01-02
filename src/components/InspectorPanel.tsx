@@ -249,13 +249,13 @@ export function InspectorPanel({
   return (
     <aside
       aria-label="Scene and pointer inspector"
-      className="w-full lg:w-[348px] shrink-0 border-t lg:border-t-0 lg:border-l border-[var(--color-hairline)] bg-[var(--color-surface)] flex flex-col min-h-0"
+      className="w-full lg:w-[348px] shrink-0 border-t lg:border-t-0 lg:border-l border-[var(--color-hairline)] bg-[var(--color-surface)] flex flex-col lg:min-h-0"
     >
       {/* Inspector Tab Strip */}
       <div
         role="tablist"
         aria-label="Inspector sections"
-        className="h-11 shrink-0 border-b border-[var(--color-hairline)] px-4 flex items-center gap-6"
+        className="h-11 shrink-0 border-b border-[var(--color-hairline)] px-4 flex items-center gap-6 overflow-x-auto no-scrollbar"
       >
         {(
           [
@@ -301,7 +301,7 @@ export function InspectorPanel({
         </div>
       )}
 
-      <div className="flex-1 overflow-y-auto p-4 space-y-5">
+      <div className="lg:flex-1 lg:overflow-y-auto p-4 space-y-5">
         {/* TAB 1: POINTER & ITEM PREVIEW FIRST */}
         {tab === 'pointer' && (
           <>

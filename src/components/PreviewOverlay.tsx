@@ -131,29 +131,30 @@ export function PreviewOverlay({
 
       {/* Top minimal chrome */}
       {!cleanRecordMode && (
-        <div className="flex items-center justify-between gap-4 pb-3">
-          <div className="flex items-center gap-2 text-xs text-[var(--color-ink-muted)]">
-            <span className="font-display text-sm font-semibold text-white">
+        <div className="flex items-center justify-between gap-2 sm:gap-4 pb-3 min-w-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 text-xs text-[var(--color-ink-muted)] min-w-0">
+            <span className="font-display text-sm font-semibold text-white truncate">
               {project.title}
             </span>
-            <span aria-hidden="true">·</span>
-            <span className="text-[var(--color-accent)] font-medium">{phaseLabel}</span>
+            <span className="hidden sm:inline" aria-hidden="true">·</span>
+            <span className="hidden sm:inline text-[var(--color-accent)] font-medium whitespace-nowrap shrink-0">{phaseLabel}</span>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => setCleanRecordMode(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-[var(--color-hairline-strong)] text-xs text-[var(--color-ink-muted)] hover:text-white transition-colors"
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded border border-[var(--color-hairline-strong)] text-xs text-[var(--color-ink-muted)] hover:text-white transition-colors whitespace-nowrap shrink-0"
             >
               <Maximize2 className="w-3.5 h-3.5" aria-hidden="true" />
-              Hide Controls
+              <span className="hidden sm:inline">Hide Controls</span>
+              <span className="sm:hidden">Hide</span>
             </button>
             <button
               type="button"
               aria-label="Close preview"
               onClick={onClose}
-              className="p-2 rounded border border-[var(--color-hairline-strong)] text-[var(--color-ink-muted)] hover:text-white transition-colors"
+              className="p-2 rounded border border-[var(--color-hairline-strong)] text-[var(--color-ink-muted)] hover:text-white transition-colors shrink-0"
             >
               <X className="w-4 h-4" aria-hidden="true" />
             </button>

@@ -1,0 +1,16 @@
+{
+  "used_codes": [
+    "IMG02-P1-F1-R3-W5-L4"
+  ],
+  "remaining_image_ids": [],
+  "last_image_id": 2,
+  "runs": [
+    {
+      "recipe_code": "IMG02-P1-F1-R3-W5-L4",
+      "image_id": 2,
+      "seed": 109257668,
+      "denoising_strength": 0.58,
+      "timestamp": 1798853160
+    }
+  ]
+}

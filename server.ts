@@ -59,12 +59,87 @@ function isValidVoice(value: unknown): value is (typeof ALLOWED_VOICES)[number] 
   return typeof value === 'string' && ALLOWED_VOICES.includes(value as (typeof ALLOWED_VOICES)[number]);
 }
 
+const ALLOWED_POLLINATIONS_MODELS = [
+  'black-forest-labs/flux.1-kontext-pro',
+  'black-forest-labs/flux.2-klein-4b',
+  'microsoft/mai-image-2.7-flash',
+  'microsoft/mai-image-2.7',
+  'black-forest-labs/flux.2-flex',
+] as const;
+
+const ALLOWED_POLLINATIONS_MEDIA_HOSTS = new Set([
+  'media.pollinations.ai',
+  'image.pollinations.ai',
+  'gen.pollinations.ai',
+]);
+
+const DATA_IMAGE_REGEX = /^data:(image\/(?:jpeg|jpg|png|webp));base64,([A-Za-z0-9+/=\s]+)$/i;
+const SAFE_ROOM_PATH_REGEX = /^\/rooms\/([a-zA-Z0-9._-]+\.(?:jpg|jpeg|png|webp))$/i;
+const MAX_INPUT_IMAGE_BYTES = 10 * 1024 * 1024;
+
+function resolveImageInputToDataUrl(raw: unknown): { ok: true; dataUrl: string } | { ok: false; error: string } {
+  if (typeof raw !== 'string' || !raw.trim()) {
+    return { ok: false, error: 'A reference image is required.' };
+  }
+  const input = raw.trim();
+
+  const dataMatch = DATA_IMAGE_REGEX.exec(input);
+  if (dataMatch) {
+    const mime = dataMatch[1].toLowerCase() === 'image/jpg' ? 'image/jpeg' : dataMatch[1].toLowerCase();
+    const b64 = dataMatch[2].replace(/\s+/g, '');
+    const estBytes = Math.floor((b64.length * 3) / 4);
+    if (estBytes === 0 || estBytes > MAX_INPUT_IMAGE_BYTES) {
+      return { ok: false, error: 'Reference image must be a valid image under 10 MB.' };
+    }
+    return { ok: true, dataUrl: `data:${mime};base64,${b64}` };
+  }
+
+  const roomMatch = SAFE_ROOM_PATH_REGEX.exec(input);
+  if (roomMatch) {
+    const roomsDir = path.resolve(__dirname, 'public', 'rooms');
+    const resolved = path.resolve(roomsDir, roomMatch[1]);
+    if (!resolved.startsWith(roomsDir + path.sep) || !fs.existsSync(resolved)) {
+      return { ok: false, error: 'Selected room photo could not be found.' };
+    }
+    const stat = fs.statSync(resolved);
+    if (!stat.isFile() || stat.size > MAX_INPUT_IMAGE_BYTES) {
+      return { ok: false, error: 'Room photo is invalid or exceeds 10 MB.' };
+    }
+    const ext = path.extname(resolved).toLowerCase();
+    const mime = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
+    const b64 = fs.readFileSync(resolved).toString('base64');
+    return { ok: true, dataUrl: `data:${mime};base64,${b64}` };
+  }
+
+  return {
+    ok: false,
+    error: 'Reference image must be an uploaded image data URL or one of the built-in room photos.',
+  };
+}
+
+function sniffImageMime(buf: Buffer): string {
+  if (buf.length >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
+    return 'image/png';
+  }
+  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    return 'image/jpeg';
+  }
+  if (buf.length >= 12 && buf.subarray(0, 4).toString('ascii') === 'RIFF' && buf.subarray(8, 12).toString('ascii') === 'WEBP') {
+    return 'image/webp';
+  }
+  return 'image/png';
+}
+
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '4mb' }));
+  app.use(express.json({ limit: '15mb' }));
 
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, hasApiKey: Boolean(process.env.GEMINI_API_KEY) });
+    res.json({
+      ok: true,
+      hasApiKey: Boolean(process.env.GEMINI_API_KEY),
+      hasPollinationsKey: Boolean(process.env.POLLINATIONS_API_KEY?.trim()),
+    });
   });
 
   // Draft YouTube voiceover script + pointer item blending notes with gemini-helium
@@ -396,6 +471,149 @@ async function startServer() {
       console.error('[/api/ai/tts] error:', err);
       const formatted = formatApiError(err);
       res.status(formatted.status).json({ error: formatted.message });
+    }
+  });
+
+  // Iterative image-to-image editing via Pollinations (POST /v1/images/edits)
+  app.post('/api/ai/pollinations-edit', async (req, res) => {
+    const apiKey = process.env.POLLINATIONS_API_KEY?.trim();
+    if (!apiKey) {
+      res.status(400).json({
+        error: 'No Pollinations API key is configured. Add POLLINATIONS_API_KEY in Settings > Secrets.',
+      });
+      return;
+    }
+
+    const body = req.body ?? {};
+    const rawPrompt = typeof body.prompt === 'string' ? body.prompt.trim().slice(0, 4000) : '';
+    if (!rawPrompt) {
+      res.status(400).json({ error: 'Edit prompt cannot be empty.' });
+      return;
+    }
+
+    const requestedModel =
+      typeof body.model === 'string' ? body.model.trim() : ALLOWED_POLLINATIONS_MODELS[0];
+    if (!(ALLOWED_POLLINATIONS_MODELS as readonly string[]).includes(requestedModel)) {
+      res.status(400).json({ error: 'Unsupported Pollinations edit model selected.' });
+      return;
+    }
+
+    const resolvedImg = resolveImageInputToDataUrl(body.imageDataUrl);
+    if (!resolvedImg.ok) {
+      res.status(400).json({ error: resolvedImg.error });
+      return;
+    }
+
+    const seedRaw = body.seed;
+    const seed =
+      typeof seedRaw === 'number' && Number.isFinite(seedRaw)
+        ? Math.max(-1, Math.min(2147483647, Math.floor(seedRaw)))
+        : undefined;
+
+    const payload: Record<string, unknown> = {
+      model: requestedModel,
+      prompt: rawPrompt,
+      image: [{ image_url: resolvedImg.dataUrl }],
+      size: 'auto',
+      response_format: 'b64_json',
+      ...(seed !== undefined ? { seed } : {}),
+    };
+
+    try {
+      const upstream = await fetch('https://gen.pollinations.ai/v1/images/edits', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(90_000),
+      });
+
+      if (!upstream.ok) {
+        const text = (await upstream.text().catch(() => '')).slice(0, 400);
+        if (upstream.status === 401 || upstream.status === 403) {
+          res.status(upstream.status).json({
+            error: 'Pollinations rejected the API key. Double-check POLLINATIONS_API_KEY in Settings > Secrets.',
+          });
+          return;
+        }
+        if (upstream.status === 402) {
+          res.status(402).json({
+            error: 'Pollinations pollen balance is too low for this model. Try FLUX.2 Klein 4B or MAI Image 2.7 Flash, or top up at enter.pollinations.ai.',
+          });
+          return;
+        }
+        if (upstream.status === 429) {
+          res.status(429).json({
+            error: 'Pollinations rate limit reached. Wait a few seconds and try again.',
+          });
+          return;
+        }
+        res.status(upstream.status >= 400 && upstream.status < 600 ? upstream.status : 502).json({
+          error: text ? `Pollinations error (${upstream.status}): ${text}` : `Pollinations returned HTTP ${upstream.status}.`,
+        });
+        return;
+      }
+
+      const json = (await upstream.json()) as {
+        data?: Array<{ b64_json?: string; url?: string }>;
+        b64_json?: string;
+        url?: string;
+      };
+      const first = Array.isArray(json.data) && json.data[0] ? json.data[0] : json;
+
+      if (typeof first.b64_json === 'string' && first.b64_json.trim()) {
+        const cleanB64 = first.b64_json.replace(/^data:image\/[a-zA-Z0-9+.-]+;base64,/, '').replace(/\s+/g, '');
+        const bytes = Buffer.from(cleanB64, 'base64');
+        const mimeType = sniffImageMime(bytes);
+        res.json({
+          mimeType,
+          dataUrl: `data:${mimeType};base64,${bytes.toString('base64')}`,
+          model: requestedModel,
+        });
+        return;
+      }
+
+      if (typeof first.url === 'string' && first.url.trim()) {
+        let parsedUrl: URL;
+        try {
+          parsedUrl = new URL(first.url.trim());
+        } catch {
+          res.status(502).json({ error: 'Pollinations returned an invalid image URL.' });
+          return;
+        }
+        if (parsedUrl.protocol !== 'https:' || !ALLOWED_POLLINATIONS_MEDIA_HOSTS.has(parsedUrl.hostname)) {
+          res.status(502).json({ error: 'Pollinations returned an unexpected image host.' });
+          return;
+        }
+        const imgRes = await fetch(parsedUrl.toString(), {
+          signal: AbortSignal.timeout(45_000),
+        });
+        if (!imgRes.ok) {
+          res.status(502).json({ error: `Could not download generated image (HTTP ${imgRes.status}).` });
+          return;
+        }
+        const bytes = Buffer.from(await imgRes.arrayBuffer());
+        const mimeType = sniffImageMime(bytes);
+        res.json({
+          mimeType,
+          dataUrl: `data:${mimeType};base64,${bytes.toString('base64')}`,
+          model: requestedModel,
+        });
+        return;
+      }
+
+      res.status(502).json({ error: 'Pollinations returned no image data. Please try again.' });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unexpected Pollinations error.';
+      console.error('[/api/ai/pollinations-edit] error:', msg);
+      const isTimeout = msg.toLowerCase().includes('timeout') || msg.toLowerCase().includes('abort');
+      res.status(isTimeout ? 504 : 502).json({
+        error: isTimeout
+          ? 'Pollinations took too long to respond. Try again or pick a faster model.'
+          : 'Could not reach Pollinations image editing service.',
+      });
     }
   });
 

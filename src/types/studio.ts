@@ -1,4 +1,4 @@
-export type StudioView = 'studio' | 'rooms' | 'script' | 'export';
+export type StudioView = 'studio' | 'builder' | 'rooms' | 'script' | 'export';
 
 export type CanvasTool = 'select' | 'add_pointer';
 

@@ -128,299 +128,327 @@ export function RoomStageCanvas({
   const showAppliedOverlay = displayMode === 'applied' && Boolean(nextScene);
   const showCompare = displayMode === 'compare' && Boolean(nextScene);
 
-  return (
-    <div
-      ref={stageRef}
-      data-testid="room-stage-canvas"
-      data-display-mode={displayMode}
-      onClick={handleCanvasClick}
-      className={`relative w-full aspect-video max-h-full overflow-hidden rounded-lg bg-[#0d0d11] border border-[var(--color-hairline-strong)] select-none ${
-        tool === 'add_pointer' && !cleanMode ? 'cursor-crosshair' : 'cursor-default'
-      }`}
-    >
-      {/* Base Room Image */}
-      {!imgError ? (
-        <img
-          key={scene.id}
-          src={scene.imageUrl}
-          alt={scene.imageAlt || scene.title}
-          referrerPolicy="no-referrer"
-          onError={() => setImgError(true)}
-          className="absolute inset-0 w-full h-full object-cover animate-stage-fade pointer-events-none"
-          draggable={false}
-        />
-      ) : (
-        <div className="absolute inset-0 flex flex-col items-center justify-center bg-gradient-to-br from-[#16161c] to-[#0e0e12] text-[var(--color-ink-muted)]">
-          <ImageIcon className="w-10 h-10 mb-2 opacity-60" aria-hidden="true" />
-          <p className="text-sm font-medium">{scene.title}</p>
-          <p className="text-xs text-[var(--color-ink-subtle)] mt-1">
-            Upload a replacement room frame in the Stage panel.
+  const itemCardBody =
+    showItemPreview && activePointer ? (
+      <>
+        <div className="flex items-start justify-between gap-2 mb-2.5">
+          <p className="text-[11px] font-medium text-[var(--color-accent)] tracking-wide">
+            <span>Introducing item</span>
+            <span className="mx-1.5 text-white/40" aria-hidden="true">·</span>
+            <span className="text-white/80">
+              {CATEGORY_LABELS[activePointer.item.category]}
+            </span>
           </p>
-        </div>
-      )}
-
-      {/* Applied Full Transformation Layer (crossfade to next room stage) */}
-      {showAppliedOverlay && nextScene && !nextImgError && (
-        <img
-          key={`next-${nextScene.id}`}
-          src={nextScene.imageUrl}
-          alt={nextScene.imageAlt || nextScene.title}
-          referrerPolicy="no-referrer"
-          onError={() => setNextImgError(true)}
-          className="absolute inset-0 w-full h-full object-cover animate-stage-fade pointer-events-none"
-          draggable={false}
-        />
-      )}
-
-      {/* Split Before / After Compare Layer */}
-      {showCompare && nextScene && (
-        <>
-          <div
-            className="absolute inset-0 overflow-hidden pointer-events-none"
-            style={{ clipPath: `inset(0 0 0 ${comparePercent}%)` }}
-          >
-            {!nextImgError ? (
-              <img
-                src={nextScene.imageUrl}
-                alt={`After: ${nextScene.title}`}
-                referrerPolicy="no-referrer"
-                onError={() => setNextImgError(true)}
-                className="w-full h-full object-cover"
-                draggable={false}
-              />
-            ) : (
-              <div className="w-full h-full bg-[#18181f]" />
-            )}
-          </div>
-          <div
-            className="absolute inset-y-0 z-20 flex items-center"
-            style={{ left: `${comparePercent}%`, transform: 'translateX(-50%)' }}
-          >
-            <div className="h-full w-[2px] bg-[var(--color-accent)] shadow-[0_0_12px_rgba(0,0,0,0.8)]" />
+          {!cleanMode && onDismissItemPreview && (
             <button
               type="button"
-              aria-label="Drag to compare before and after room"
-              onMouseDown={(e) => {
-                e.stopPropagation();
-                setDraggingCompare(true);
-              }}
-              className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-9 h-9 rounded-full bg-[var(--color-accent)] text-[var(--color-accent-ink)] flex items-center justify-center shadow-lg cursor-ew-resize focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
+              aria-label="Close item preview"
+              onClick={onDismissItemPreview}
+              className="text-[var(--color-ink-muted)] hover:text-white p-0.5 rounded focus:outline-none focus-visible:ring-1 focus-visible:ring-white"
             >
-              <SlidersHorizontal className="w-4 h-4" aria-hidden="true" />
+              <X className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
-          </div>
-          <div className="absolute top-3 left-3 z-10 px-2.5 py-1 rounded bg-black/75 text-xs font-medium text-white pointer-events-none">
-            Before · {scene.title}
-          </div>
-          <div className="absolute top-3 right-3 z-10 px-2.5 py-1 rounded bg-black/75 text-xs font-medium text-[var(--color-accent)] pointer-events-none">
-            After · {nextScene.title}
-          </div>
-        </>
-      )}
-
-      {/* Subtle top-left editorial frame label (hidden during compare) */}
-      {!showCompare && (
-        <div className="absolute inset-x-0 top-0 h-20 bg-gradient-to-b from-black/75 via-black/30 to-transparent pointer-events-none flex items-start justify-between px-4 pt-3">
-          <p className="text-xs font-medium text-white/95 tracking-wide">
-            <span>{projectTitle}</span>
-            <span className="mx-2 text-white/50" aria-hidden="true">·</span>
-            <span className="text-white/80">
-              Stage {sceneIndex + 1} of {totalScenes}:{' '}
-              {showAppliedOverlay && nextScene ? nextScene.title : scene.title}
-            </span>
-          </p>
-          {showAppliedOverlay && nextScene && (
-            <span className="px-2.5 py-1 rounded bg-[#0d0d11]/85 border border-[var(--color-accent)]/60 text-[11px] font-semibold text-[var(--color-accent)]">
-              Changes Applied
-            </span>
           )}
         </div>
-      )}
 
-      {/* Interactive SVG Leader Line when Item Preview Card is on screen */}
-      {showItemPreview && activePointer && (
-        <svg
-          viewBox="0 0 100 100"
-          preserveAspectRatio="none"
-          className="absolute inset-0 w-full h-full pointer-events-none z-10"
-          aria-hidden="true"
-        >
-          <path
-            d={computePointerLeaderPath(
-              activePointer.item.previewCorner,
-              activePointer.x,
-              activePointer.y
-            )}
-            fill="none"
-            stroke="#d99b26"
-            strokeWidth="0.45"
-            strokeDasharray="1.6 1.2"
-            className="animate-dash-line"
+        <div className="flex items-start gap-3">
+          <ItemArtwork
+            category={activePointer.item.category}
+            swatches={activePointer.item.swatches}
           />
-        </svg>
-      )}
+          <div className="min-w-0 flex-1">
+            <h3 className="font-display text-base font-semibold text-white leading-snug">
+              {activePointer.item.itemName}
+            </h3>
+            <p className="text-xs text-[var(--color-ink-muted)] mt-0.5 leading-snug">
+              {activePointer.item.materialNote}
+            </p>
+          </div>
+        </div>
 
-      {/* Room Pointer Pins */}
-      {!showCompare &&
-        !showAppliedOverlay &&
-        scene.pointers.map((pointer, idx) => {
-          const isSelected = pointer.id === selectedPointerId;
-          if (!showAllPointers && !isSelected) return null;
+        <p className="text-xs text-white/90 mt-3 leading-relaxed">
+          {activePointer.item.blendReason}
+        </p>
 
-          return (
-            <div
-              key={pointer.id}
-              style={{
-                left: `${pointer.x}%`,
-                top: `${pointer.y}%`,
-                transform: 'translate(-50%, -50%)',
-              }}
-              className={`absolute z-20 ${isSelected ? 'z-30' : ''}`}
+        <div className="flex flex-wrap items-center justify-between gap-3 mt-3 pt-2.5 border-t border-white/10">
+          <div className="flex items-center gap-1.5" aria-label="Color palette swatches">
+            {activePointer.item.swatches.slice(0, 4).map((hex, i) => (
+              <span
+                key={`${hex}-${i}`}
+                title={hex}
+                style={{ backgroundColor: hex }}
+                className="w-4 h-4 rounded-full border border-white/30"
+              />
+            ))}
+            {activePointer.item.estimatedPrice && (
+              <span className="ml-2 font-mono text-[11px] text-white/80 tabular-nums">
+                {activePointer.item.estimatedPrice}
+              </span>
+            )}
+          </div>
+
+          {!cleanMode && nextScene && onApplyToRoom && (
+            <button
+              type="button"
+              onClick={onApplyToRoom}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded text-[11px] font-semibold bg-[var(--color-accent)] text-[var(--color-accent-ink)] hover:bg-[var(--color-accent-hover)] transition-colors whitespace-nowrap shrink-0"
             >
-              {/* Crisp focus halo for active pointer */}
-              {isSelected && (
-                <span
-                  aria-hidden="true"
-                  className="pointer-events-none absolute inset-0 -m-2.5 rounded-full border border-[var(--color-accent)]/75 bg-[var(--color-accent)]/15"
-                />
-              )}
+              Apply to Room
+              <ArrowRight className="w-3 h-3" aria-hidden="true" />
+            </button>
+          )}
+        </div>
+      </>
+    ) : null;
 
+  return (
+    <>
+      <div
+        ref={stageRef}
+        data-testid="room-stage-canvas"
+        data-display-mode={displayMode}
+        onClick={handleCanvasClick}
+        className={`relative w-full aspect-video max-h-full overflow-hidden rounded-lg bg-[#0d0d11] border border-[var(--color-hairline-strong)] select-none ${
+          tool === 'add_pointer' && !cleanMode ? 'cursor-crosshair' : 'cursor-default'
+        }`}
+      >
+        {/* Base Room Image */}
+        {!imgError ? (
+          <img
+            key={scene.id}
+            src={scene.imageUrl}
+            alt={scene.imageAlt || scene.title}
+            referrerPolicy="no-referrer"
+            onError={() => setImgError(true)}
+            className="absolute inset-0 w-full h-full object-cover animate-stage-fade pointer-events-none"
+            draggable={false}
+          />
+        ) : (
+          <div className="absolute inset-0 flex flex-col items-center justify-center bg-gradient-to-br from-[#16161c] to-[#0e0e12] text-[var(--color-ink-muted)] px-4 text-center">
+            <ImageIcon className="w-9 h-9 mb-2 opacity-60" aria-hidden="true" />
+            <p className="text-sm font-medium">{scene.title}</p>
+            <p className="text-xs text-[var(--color-ink-subtle)] mt-1">
+              Upload a replacement room frame in the Stage panel.
+            </p>
+          </div>
+        )}
+
+        {/* Applied Full Transformation Layer (crossfade to next room stage) */}
+        {showAppliedOverlay && nextScene && !nextImgError && (
+          <img
+            key={`next-${nextScene.id}`}
+            src={nextScene.imageUrl}
+            alt={nextScene.imageAlt || nextScene.title}
+            referrerPolicy="no-referrer"
+            onError={() => setNextImgError(true)}
+            className="absolute inset-0 w-full h-full object-cover animate-stage-fade pointer-events-none"
+            draggable={false}
+          />
+        )}
+
+        {/* Split Before / After Compare Layer */}
+        {showCompare && nextScene && (
+          <>
+            <div
+              className="absolute inset-0 overflow-hidden pointer-events-none"
+              style={{ clipPath: `inset(0 0 0 ${comparePercent}%)` }}
+            >
+              {!nextImgError ? (
+                <img
+                  src={nextScene.imageUrl}
+                  alt={`After: ${nextScene.title}`}
+                  referrerPolicy="no-referrer"
+                  onError={() => setNextImgError(true)}
+                  className="w-full h-full object-cover"
+                  draggable={false}
+                />
+              ) : (
+                <div className="w-full h-full bg-[#18181f]" />
+              )}
+            </div>
+            <div
+              className="absolute inset-y-0 z-20 flex items-center"
+              style={{ left: `${comparePercent}%`, transform: 'translateX(-50%)' }}
+            >
+              <div className="h-full w-[2px] bg-[var(--color-accent)] shadow-[0_0_12px_rgba(0,0,0,0.8)]" />
               <button
                 type="button"
-                aria-label={`Pointer ${idx + 1}: ${pointer.label}`}
-                aria-pressed={isSelected}
+                aria-label="Drag to compare before and after room"
                 onMouseDown={(e) => {
                   e.stopPropagation();
-                  onSelectPointer(pointer.id);
-                  if (!cleanMode && tool === 'select') {
-                    setDraggingId(pointer.id);
-                  }
+                  setDraggingCompare(true);
                 }}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onSelectPointer(pointer.id);
-                }}
-                className={`relative w-8 h-8 rounded-full font-mono text-xs font-semibold flex items-center justify-center shadow-lg transition-transform tabular-nums focus:outline-none focus-visible:ring-2 focus-visible:ring-white ${
-                  isSelected
-                    ? 'bg-[var(--color-accent)] text-[var(--color-accent-ink)] scale-110 ring-2 ring-white/90'
-                    : 'bg-[#101015]/88 text-white border border-white/60 hover:bg-[var(--color-accent)] hover:text-[var(--color-accent-ink)] hover:border-transparent'
-                } ${!cleanMode && tool === 'select' ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'}`}
+                className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-[var(--color-accent)] text-[var(--color-accent-ink)] flex items-center justify-center shadow-lg cursor-ew-resize focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
               >
-                {idx + 1}
+                <SlidersHorizontal className="w-4 h-4" aria-hidden="true" />
               </button>
-
-              {/* Floating Pin Label (smartly flips above pin when near bottom subtitles) */}
-              <div
-                className={`absolute left-1/2 -translate-x-1/2 ${
-                  pointer.y > 70 ? 'bottom-full mb-2.5' : 'top-full mt-2'
-                } px-2.5 py-1 rounded text-[11px] font-medium whitespace-nowrap pointer-events-none shadow-md transition-opacity ${
-                  isSelected
-                    ? 'bg-[#0e0e13]/92 text-white border border-[var(--color-accent)]/60 opacity-100'
-                    : showItemPreview
-                    ? 'bg-[#0e0e13]/85 text-white/90 border border-white/15 opacity-0'
-                    : 'bg-[#0e0e13]/80 text-white/90 border border-white/15 opacity-90'
-                }`}
-              >
-                {pointer.label}
-              </div>
             </div>
-          );
-        })}
+            <div className="absolute top-2.5 left-2.5 sm:top-3 sm:left-3 z-10 max-w-[44%] truncate px-2 sm:px-2.5 py-0.5 sm:py-1 rounded bg-black/75 text-[10px] sm:text-xs font-medium text-white pointer-events-none">
+              Before · {scene.title}
+            </div>
+            <div className="absolute top-2.5 right-2.5 sm:top-3 sm:right-3 z-10 max-w-[44%] truncate px-2 sm:px-2.5 py-0.5 sm:py-1 rounded bg-black/75 text-[10px] sm:text-xs font-medium text-[var(--color-accent)] pointer-events-none">
+              After · {nextScene.title}
+            </div>
+          </>
+        )}
 
-      {/* "ITEM APPEARS FIRST ON SCREEN" Floating Editorial Preview Card */}
-      {showItemPreview && activePointer && (
-        <div
-          data-testid="item-preview-card"
-          onClick={(e) => e.stopPropagation()}
-          className={`absolute z-30 w-[290px] sm:w-[320px] max-w-[calc(100%-2rem)] rounded-lg bg-[#111116]/94 backdrop-blur-md border border-[var(--color-accent)]/60 p-4 shadow-2xl animate-item-enter ${getCornerClasses(
-            activePointer.item.previewCorner
-          )}`}
-        >
-          <div className="flex items-start justify-between gap-2 mb-2.5">
-            <p className="text-[11px] font-medium text-[var(--color-accent)] tracking-wide">
-              <span>Introducing item</span>
-              <span className="mx-1.5 text-white/40" aria-hidden="true">·</span>
+        {/* Subtle top-left editorial frame label (hidden during compare) */}
+        {!showCompare && (
+          <div className="absolute inset-x-0 top-0 h-16 sm:h-20 bg-gradient-to-b from-black/75 via-black/30 to-transparent pointer-events-none flex items-start justify-between gap-2 px-3 sm:px-4 pt-2.5 sm:pt-3">
+            <p className="min-w-0 truncate text-[11px] sm:text-xs font-medium text-white/95 tracking-wide">
+              <span>{projectTitle}</span>
+              <span className="mx-1.5 sm:mx-2 text-white/50" aria-hidden="true">·</span>
               <span className="text-white/80">
-                {CATEGORY_LABELS[activePointer.item.category]}
+                Stage {sceneIndex + 1}/{totalScenes}:{' '}
+                {showAppliedOverlay && nextScene ? nextScene.title : scene.title}
               </span>
             </p>
-            {!cleanMode && onDismissItemPreview && (
-              <button
-                type="button"
-                aria-label="Close item preview"
-                onClick={onDismissItemPreview}
-                className="text-[var(--color-ink-muted)] hover:text-white p-0.5 rounded focus:outline-none focus-visible:ring-1 focus-visible:ring-white"
-              >
-                <X className="w-3.5 h-3.5" aria-hidden="true" />
-              </button>
+            {showAppliedOverlay && nextScene && (
+              <span className="px-2 sm:px-2.5 py-0.5 sm:py-1 rounded bg-[#0d0d11]/85 border border-[var(--color-accent)]/60 text-[10px] sm:text-[11px] font-semibold text-[var(--color-accent)] whitespace-nowrap shrink-0">
+                Applied
+              </span>
             )}
           </div>
+        )}
 
-          <div className="flex items-start gap-3">
-            <ItemArtwork
-              category={activePointer.item.category}
-              swatches={activePointer.item.swatches}
-            />
-            <div className="min-w-0 flex-1">
-              <h3 className="font-display text-base font-semibold text-white leading-snug">
-                {activePointer.item.itemName}
-              </h3>
-              <p className="text-xs text-[var(--color-ink-muted)] mt-0.5 leading-snug">
-                {activePointer.item.materialNote}
-              </p>
-            </div>
-          </div>
-
-          <p className="text-xs text-white/90 mt-3 leading-relaxed">
-            {activePointer.item.blendReason}
-          </p>
-
-          <div className="flex items-center justify-between gap-3 mt-3 pt-2.5 border-t border-white/10">
-            <div className="flex items-center gap-1.5" aria-label="Color palette swatches">
-              {activePointer.item.swatches.slice(0, 4).map((hex, i) => (
-                <span
-                  key={`${hex}-${i}`}
-                  title={hex}
-                  style={{ backgroundColor: hex }}
-                  className="w-4 h-4 rounded-full border border-white/30"
-                />
-              ))}
-              {activePointer.item.estimatedPrice && (
-                <span className="ml-2 font-mono text-[11px] text-white/80 tabular-nums">
-                  {activePointer.item.estimatedPrice}
-                </span>
+        {/* Interactive SVG Leader Line when Item Preview Card is on screen (sm+) */}
+        {showItemPreview && activePointer && (
+          <svg
+            viewBox="0 0 100 100"
+            preserveAspectRatio="none"
+            className="hidden sm:block absolute inset-0 w-full h-full pointer-events-none z-10"
+            aria-hidden="true"
+          >
+            <path
+              d={computePointerLeaderPath(
+                activePointer.item.previewCorner,
+                activePointer.x,
+                activePointer.y
               )}
-            </div>
+              fill="none"
+              stroke="#d99b26"
+              strokeWidth="0.45"
+              strokeDasharray="1.6 1.2"
+              className="animate-dash-line"
+            />
+          </svg>
+        )}
 
-            {!cleanMode && nextScene && onApplyToRoom && (
-              <button
-                type="button"
-                onClick={onApplyToRoom}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-semibold bg-[var(--color-accent)] text-[var(--color-accent-ink)] hover:bg-[var(--color-accent-hover)] transition-colors whitespace-nowrap shrink-0"
+        {/* Room Pointer Pins */}
+        {!showCompare &&
+          !showAppliedOverlay &&
+          scene.pointers.map((pointer, idx) => {
+            const isSelected = pointer.id === selectedPointerId;
+            if (!showAllPointers && !isSelected) return null;
+
+            return (
+              <div
+                key={pointer.id}
+                style={{
+                  left: `${pointer.x}%`,
+                  top: `${pointer.y}%`,
+                  transform: 'translate(-50%, -50%)',
+                }}
+                className={`absolute z-20 ${isSelected ? 'z-30' : ''}`}
               >
-                Apply to Room
-                <ArrowRight className="w-3 h-3" aria-hidden="true" />
-              </button>
-            )}
+                {/* Crisp focus halo for active pointer */}
+                {isSelected && (
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 -m-2 sm:-m-2.5 rounded-full border border-[var(--color-accent)]/75 bg-[var(--color-accent)]/15"
+                  />
+                )}
+
+                <button
+                  type="button"
+                  aria-label={`Pointer ${idx + 1}: ${pointer.label}`}
+                  aria-pressed={isSelected}
+                  onMouseDown={(e) => {
+                    e.stopPropagation();
+                    onSelectPointer(pointer.id);
+                    if (!cleanMode && tool === 'select') {
+                      setDraggingId(pointer.id);
+                    }
+                  }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSelectPointer(pointer.id);
+                  }}
+                  className={`relative w-7 h-7 sm:w-8 sm:h-8 rounded-full font-mono text-[11px] sm:text-xs font-semibold flex items-center justify-center shadow-lg transition-transform tabular-nums focus:outline-none focus-visible:ring-2 focus-visible:ring-white ${
+                    isSelected
+                      ? 'bg-[var(--color-accent)] text-[var(--color-accent-ink)] scale-110 ring-2 ring-white/90'
+                      : 'bg-[#101015]/88 text-white border border-white/60 hover:bg-[var(--color-accent)] hover:text-[var(--color-accent-ink)] hover:border-transparent'
+                  } ${!cleanMode && tool === 'select' ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'}`}
+                >
+                  {idx + 1}
+                </button>
+
+                {/* Floating Pin Label (smartly flips above pin when near bottom subtitles) */}
+                <div
+                  className={`hidden sm:block absolute left-1/2 -translate-x-1/2 ${
+                    pointer.y > 70 ? 'bottom-full mb-2.5' : 'top-full mt-2'
+                  } max-w-[160px] truncate px-2.5 py-1 rounded text-[11px] font-medium whitespace-nowrap pointer-events-none shadow-md transition-opacity ${
+                    isSelected
+                      ? 'bg-[#0e0e13]/92 text-white border border-[var(--color-accent)]/60 opacity-100'
+                      : showItemPreview
+                      ? 'bg-[#0e0e13]/85 text-white/90 border border-white/15 opacity-0'
+                      : 'bg-[#0e0e13]/80 text-white/90 border border-white/15 opacity-90'
+                  }`}
+                >
+                  {pointer.label}
+                </div>
+              </div>
+            );
+          })}
+
+        {/* Floating Editorial Preview Card on sm+ */}
+        {showItemPreview && activePointer && (
+          <div
+            data-testid="item-preview-card"
+            onClick={(e) => e.stopPropagation()}
+            className={`hidden sm:block absolute z-30 w-[300px] md:w-[320px] max-w-[calc(100%-2rem)] rounded-lg bg-[#111116]/94 backdrop-blur-md border border-[var(--color-accent)]/60 p-4 shadow-2xl animate-item-enter ${getCornerClasses(
+              activePointer.item.previewCorner
+            )}`}
+          >
+            {itemCardBody}
           </div>
-        </div>
-      )}
+        )}
 
-      {/* Placement hint banner when Add Pointer tool is active */}
-      {tool === 'add_pointer' && !cleanMode && (
-        <div className="absolute top-12 left-1/2 -translate-x-1/2 z-30 px-3 py-1.5 rounded-md bg-[var(--color-accent)] text-[var(--color-accent-ink)] text-xs font-semibold shadow-lg pointer-events-none">
-          Click anywhere on the room to drop a new pointer
-        </div>
-      )}
+        {/* Placement hint banner when Add Pointer tool is active */}
+        {tool === 'add_pointer' && !cleanMode && (
+          <div className="absolute top-10 sm:top-12 left-1/2 -translate-x-1/2 z-30 max-w-[calc(100%-1.5rem)] text-center px-3 py-1 sm:py-1.5 rounded-md bg-[var(--color-accent)] text-[var(--color-accent-ink)] text-[11px] sm:text-xs font-semibold shadow-lg pointer-events-none">
+            Tap anywhere on the room to drop a new pointer
+          </div>
+        )}
 
-      {/* Measured contrast lower-third subtitle scrim */}
+        {/* Measured contrast lower-third subtitle scrim (sm+) */}
+        {captionText && !showCompare && (
+          <div className="hidden sm:flex absolute inset-x-0 bottom-0 pt-10 pb-3.5 px-6 bg-gradient-to-t from-black/88 via-black/55 to-transparent pointer-events-none z-20 justify-center">
+            <p className="max-w-3xl text-center text-sm font-medium text-white leading-snug drop-shadow">
+              {captionText}
+            </p>
+          </div>
+        )}
+      </div>
+
+      {/* Non-overlapping full subtitle caption strip beneath the frame on mobile */}
       {captionText && !showCompare && (
-        <div className="absolute inset-x-0 bottom-0 pt-10 pb-3.5 px-6 bg-gradient-to-t from-black/88 via-black/55 to-transparent pointer-events-none z-20 flex justify-center">
-          <p className="max-w-3xl text-center text-xs sm:text-sm font-medium text-white leading-snug drop-shadow">
+        <div className="sm:hidden mt-2.5 rounded-md bg-[var(--color-surface)] border border-[var(--color-hairline)] px-3 py-2">
+          <p className="text-xs text-[var(--color-ink)] leading-relaxed">
             {captionText}
           </p>
         </div>
       )}
-    </div>
+
+      {/* Non-overlapping Item Preview Card beneath the 16:9 frame on mobile */}
+      {showItemPreview && activePointer && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="sm:hidden mt-2.5 rounded-lg bg-[#111116] border border-[var(--color-accent)]/60 p-3.5 shadow-lg"
+        >
+          {itemCardBody}
+        </div>
+      )}
+    </>
   );
 }

@@ -20,28 +20,28 @@ export function TimelineBar({
   return (
     <section
       aria-label="Room makeover stages timeline"
-      className="h-[138px] shrink-0 border-t border-[var(--color-hairline)] bg-[var(--color-surface)] px-5 py-3 flex flex-col justify-between gap-2"
+      className="min-h-[124px] lg:h-[138px] shrink-0 border-t border-[var(--color-hairline)] bg-[var(--color-surface)] px-4 sm:px-5 py-3 flex flex-col justify-between gap-2.5"
     >
-      <div className="flex items-center justify-between gap-4">
-        <div className="flex items-center gap-2 text-xs text-[var(--color-ink-muted)]">
-          <span className="font-medium text-[var(--color-ink)]">Storyboard Timeline</span>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[var(--color-ink-muted)] min-w-0">
+          <span className="font-medium text-[var(--color-ink)] whitespace-nowrap">Storyboard Timeline</span>
+          <span className="hidden sm:inline" aria-hidden="true">·</span>
+          <span className="tabular-nums whitespace-nowrap">{scenes.length} stages</span>
           <span aria-hidden="true">·</span>
-          <span className="tabular-nums">{scenes.length} stages</span>
-          <span aria-hidden="true">·</span>
-          <span className="font-mono tabular-nums">{formatTimecode(totalSec)} total</span>
+          <span className="font-mono tabular-nums whitespace-nowrap">{formatTimecode(totalSec)} total</span>
         </div>
 
         <button
           type="button"
           onClick={onAddScene}
-          className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded border border-[var(--color-hairline-strong)] text-[var(--color-ink-muted)] hover:text-[var(--color-ink)] hover:border-white/30 transition-colors whitespace-nowrap shrink-0"
+          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 sm:py-1 text-xs font-medium rounded border border-[var(--color-hairline-strong)] text-[var(--color-ink-muted)] hover:text-[var(--color-ink)] hover:border-white/30 transition-colors whitespace-nowrap shrink-0"
         >
           <Plus className="w-3.5 h-3.5" aria-hidden="true" />
           Add Stage
         </button>
       </div>
 
-      <div className="flex items-stretch gap-3 overflow-x-auto pb-1">
+      <div className="flex items-stretch gap-2.5 sm:gap-3 overflow-x-auto pb-1 no-scrollbar">
         {scenes.map((scene, index) => {
           const active = index === activeSceneIndex;
           return (
@@ -50,13 +50,13 @@ export function TimelineBar({
               type="button"
               onClick={() => onSelectScene(index)}
               aria-current={active ? 'true' : undefined}
-              className={`group flex items-center gap-3 shrink-0 w-[272px] p-1.5 rounded-lg border text-left transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] ${
+              className={`group flex items-center gap-2.5 sm:gap-3 shrink-0 w-[228px] sm:w-[272px] p-1.5 rounded-lg border text-left transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] ${
                 active
                   ? 'border-[var(--color-accent)] bg-[var(--color-surface-elevated)]'
                   : 'border-[var(--color-hairline)] bg-[var(--color-canvas)]/50 hover:border-[var(--color-hairline-strong)]'
               }`}
             >
-              <div className="relative w-24 aspect-video shrink-0 overflow-hidden rounded bg-[#18181f]">
+              <div className="relative w-20 sm:w-24 aspect-video shrink-0 overflow-hidden rounded bg-[#18181f]">
                 <img
                   src={scene.imageUrl}
                   alt={scene.imageAlt || scene.title}

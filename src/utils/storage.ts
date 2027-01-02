@@ -1,9 +1,12 @@
 import type { RoomProject } from '../types/studio';
+import type { BuilderDraft } from './builderHelpers';
 import { SEED_PROJECTS } from '../data/seedProjects';
 
 const DB_NAME = 'framestage-studio-db';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE_NAME = 'projects';
+const BUILDER_STORE = 'builder_draft';
+const BUILDER_KEY = 'active-builder-draft';
 const ACTIVE_KEY = 'framestage-active-project-id';
 
 function openDB(): Promise<IDBDatabase> {
@@ -17,6 +20,9 @@ function openDB(): Promise<IDBDatabase> {
       const db = request.result;
       if (!db.objectStoreNames.contains(STORE_NAME)) {
         db.createObjectStore(STORE_NAME, { keyPath: 'id' });
+      }
+      if (!db.objectStoreNames.contains(BUILDER_STORE)) {
+        db.createObjectStore(BUILDER_STORE, { keyPath: 'id' });
       }
     };
     request.onsuccess = () => resolve(request.result);
@@ -110,3 +116,35 @@ export function setActiveProjectId(id: string): void {
     // Ignore
   }
 }
+
+export async function loadBuilderDraft(): Promise<BuilderDraft | null> {
+  try {
+    const db = await openDB();
+    const row = await new Promise<BuilderDraft | undefined>((resolve, reject) => {
+      const tx = db.transaction(BUILDER_STORE, 'readonly');
+      const req = tx.objectStore(BUILDER_STORE).get(BUILDER_KEY);
+      req.onsuccess = () => resolve(req.result as BuilderDraft | undefined);
+      req.onerror = () => reject(req.error);
+    });
+    db.close();
+    return row ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveBuilderDraft(draft: BuilderDraft): Promise<void> {
+  try {
+    const db = await openDB();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(BUILDER_STORE, 'readwrite');
+      tx.objectStore(BUILDER_STORE).put({ ...draft, id: BUILDER_KEY });
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+  } catch {
+    // Ignore storage restriction errors
+  }
+}
+

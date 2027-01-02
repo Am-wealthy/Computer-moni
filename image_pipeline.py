@@ -1,11 +1,12 @@
 """Redundant Image-to-Image generation pipeline with automatic fallback routes.
 
 Priority order (img2img):
-  1. cloudflare   — Cloudflare Workers AI low-neuron @cf/black-forest-labs/flux-2-klein-4b
-  2. hf_inference — Official Hugging Face Inference Providers Router (uses HF_TOKEN)
-  3. gradio_hf    — Free Hugging Face Spaces via gradio_client (no API key required)
-  4. gemini_image — Native Google GenAI image editing via GEMINI_API_KEY (optional)
-  5. ai_horde     — Free anonymous community queue with smart wait-time & model fallback
+  1. pollinations_edit — Pollinations /v1/images/edits (uses POLLINATIONS_API_KEY)
+  2. cloudflare        — Cloudflare Workers AI low-neuron @cf/black-forest-labs/flux-2-klein-4b
+  3. hf_inference      — Official Hugging Face Inference Providers Router (uses HF_TOKEN)
+  4. gradio_hf         — Free Hugging Face Spaces via gradio_client (no API key required)
+  5. gemini_image      — Native Google GenAI image editing via GEMINI_API_KEY (optional)
+  6. ai_horde          — Free anonymous community queue with smart wait-time & model fallback
 
 Note: Stability AI permanently retired /v2beta/stable-image/* on Dec 10, 2026 (HTTP 410
 endpoint_sunset), and Cloudflare retired @cf/stabilityai/stable-diffusion-xl-base-1.0 on
@@ -901,7 +902,80 @@ class ImageRoute:
     config: dict[str, Any] = field(default_factory=dict)
 
 
+# ---------------------------------------------------------------------------
+# Route: Pollinations /v1/images/edits (uses POLLINATIONS_API_KEY)
+# ---------------------------------------------------------------------------
+POLLINATIONS_EDIT_MODELS = (
+    "black-forest-labs/flux.1-kontext-pro",
+    "black-forest-labs/flux.2-klein-4b",
+    "microsoft/mai-image-2.7-flash",
+)
+
+
+def call_pollinations_img2img(
+    input_img_path: str,
+    prompt: str,
+    output_path: str,
+    config: dict[str, Any],
+) -> str:
+    api_key = os.environ.get("POLLINATIONS_API_KEY", "").strip()
+    if not api_key:
+        raise RuntimeError("Missing POLLINATIONS_API_KEY environment variable.")
+
+    models = list(config.get("models") or POLLINATIONS_EDIT_MODELS)
+    seed = int(config.get("seed", DEFAULT_SEED))
+    timeout_sec = float(config.get("timeout_sec", 90))
+    ref_bytes = _encode_reference_jpeg(input_img_path, max_side=1024)
+    data_uri = f"data:image/jpeg;base64,{base64.b64encode(ref_bytes).decode('ascii')}"
+
+    url = "https://gen.pollinations.ai/v1/images/edits"
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+        "Content-Type": "application/json",
+    }
+
+    last_err: Exception | None = None
+    for model_id in models:
+        payload: dict[str, Any] = {
+            "model": model_id,
+            "prompt": prompt[:4000],
+            "image": [{"image_url": data_uri}],
+            "size": "auto",
+            "response_format": "b64_json",
+            "seed": seed,
+        }
+        try:
+            print(f"[pollinations_edit] Trying '{model_id}'...")
+            response = requests.post(url, headers=headers, json=payload, timeout=timeout_sec)
+            if response.status_code == 402:
+                last_err = RuntimeError(f"pollinations_edit:{model_id} insufficient balance (HTTP 402)")
+                print(f"[pollinations_edit] Insufficient balance on '{model_id}', trying cheaper fallback...")
+                continue
+            _check_http_error(response, f"pollinations_edit:{model_id}")
+            return _decode_and_save_response(response, output_path)
+        except (RateLimitError, QuotaExhaustedError):
+            raise
+        except Exception as exc:
+            last_err = exc
+            if _is_non_retryable_error(exc):
+                raise
+            print(f"[pollinations_edit] Skipping '{model_id}': {str(exc)[:180]}")
+            continue
+
+    raise RuntimeError(f"All Pollinations edit models failed: {last_err}")
+
+
 DEFAULT_ROUTES: list[ImageRoute] = [
+    ImageRoute(
+        name="pollinations_edit",
+        handler=call_pollinations_img2img,
+        max_retries=0,
+        config={
+            "models": list(POLLINATIONS_EDIT_MODELS),
+            "seed": DEFAULT_SEED,
+            "timeout_sec": 90,
+        },
+    ),
     ImageRoute(
         name="cloudflare",
         handler=call_cloudflare,
